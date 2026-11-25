@@ -28,14 +28,17 @@ const { createOfflineRecognizer } = sherpa_onnx as unknown as {
   createOfflineRecognizer(config: Record<string, unknown>): SherpaRecognizer
 }
 
-import { SentenceSegmenter } from './segmenter.ts'
+import { SentenceSegmenter, splitSentences } from './segmenter.ts'
 import { TtsQueue, type VoiceFrame } from './tts-queue.ts'
+import { speechForReply, type SpeechOptions } from './speech.ts'
 
 /**
  * dsh-voice host half: llm/stream tap -> sentence segmentation -> TTS queue
  * -> SSE broadcast to browser clients.
  */
 export const name = 'voice'
+// Host-side queue, exported for the regression tests that drive the tap.
+export { TtsQueue } from './tts-queue.js'
 
 export const inject = ['webServer']
 
@@ -90,6 +93,7 @@ export interface Config {
   enabled: boolean
   cacheDir: string
   asr: AsrRuntimeConfig
+  speech: Required<SpeechOptions>
 }
 
 export const Config: z<Config> = z.object({
@@ -115,6 +119,15 @@ export const Config: z<Config> = z.object({
       hotkey: z.string().default('Control'),
     })
     .default({}),
+  speech: z
+    .object({
+      clean: z.boolean().default(true),
+      mode: z.union([z.const('stream'), z.const('summary')]).default('summary'),
+      maxChars: z.number().min(40).max(600).default(180),
+      maxSentences: z.number().min(1).max(6).default(3),
+      summarizeThreshold: z.number().min(20).max(400).default(80),
+    })
+    .default({}),
 })
 
 export function apply(ctx: Context, config: Config): void {
@@ -123,6 +136,15 @@ export function apply(ctx: Context, config: Config): void {
   // --- SSE fan-out: every client connection receives every voice frame. ---
   const clients = new Set<(frame: VoiceFrame) => void>()
   const queue = new TtsQueue({ voice: config.voice })
+  // Test stubs and older configs may omit `speech`; fall back to the schema
+  // defaults instead of crashing the tap.
+  const speech: Required<SpeechOptions> = config.speech ?? {
+    clean: true,
+    mode: 'summary',
+    maxChars: 180,
+    maxSentences: 3,
+    summarizeThreshold: 80,
+  }
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {
       try {
@@ -137,13 +159,13 @@ export function apply(ctx: Context, config: Config): void {
   // --- llm/stream lossless tap: segment and enqueue, never block the model. ---
   const sessionSegmenters = new Map<string, SentenceSegmenter>()
   /**
-   * Request objects already tapped.
+   * Request objects already tapped (belt only: never tap one object twice).
    *
-   * dsh can route the same `llm/stream` through this listener twice (one
-   * registration per runtime face). Both wrappers then read the identical
-   * chunk stream and enqueue the same sentences, which is exactly the
-   * "assistant reads every sentence twice" symptom. The first wrapper owns
-   * the speech; the second passes through untouched.
+   * Wrapper routes such as @liustack/modlens' vision route do not reuse the
+   * request object: they forward it as `{ ...options, provider: upstream,
+   * via: wrapperId }` and re-enter the whole `llm/stream` waterfall. That
+   * inner hop yields the identical reply this outer hop already speaks, so it
+   * must pass through untouched — see the `via` guard below.
    */
   const tappedOptions = new WeakSet<GenerateOptions>()
   ctx.on('llm/stream', (options: GenerateOptions, next): AsyncIterable<StreamChunk> => {
@@ -152,9 +174,12 @@ export function apply(ctx: Context, config: Config): void {
     // Auxiliary model calls (session title, context compaction, auto-review)
     // are not the assistant's reply; reading them aloud is pure noise.
     if (options.purpose !== undefined) return next()
+    // A wrapper route re-dispatches the request with its own id in `via`;
+    // that inner hop repeats the reply the outer hop already speaks.
+    if (forwardedVia(options) !== undefined) return next()
     if (tappedOptions.has(options)) return next()
     tappedOptions.add(options)
-    return tapStream(sessionId, next(), queue, sessionSegmenters)
+    return tapStream(sessionId, next(), queue, sessionSegmenters, speech)
   })
 
   // --- HTTP surface: SSE stream, cancel, and the wiring ping. ---
@@ -563,26 +588,58 @@ function serveLocal(
   createReadStream(filePath).pipe(res)
 }
 
+/**
+ * Wrapper routes (modlens' vision route, for one) re-dispatch the same request
+ * with the wrapper's id in `via`. The field is not part of GenerateOptions
+ * yet, so it is read structurally.
+ */
+function forwardedVia(options: GenerateOptions): string | undefined {
+  const via = (options as { via?: unknown }).via
+  return typeof via === 'string' && via.length > 0 ? via : undefined
+}
+
+const MAX_SUMMARY_INPUT = 50_000
+
 async function* tapStream(
   sessionId: string,
   inner: AsyncIterable<StreamChunk>,
   queue: TtsQueue,
   sessionSegmenters: Map<string, SentenceSegmenter>,
+  speech: SpeechOptions,
 ): AsyncIterable<StreamChunk> {
-  const segmenter = new SentenceSegmenter()
-  sessionSegmenters.set(sessionId, segmenter)
+  const summaryMode = (speech.mode ?? 'summary') === 'summary'
+  // Summary mode buffers the whole turn: speaking a compressed version only
+  // makes sense once the conclusion exists. Stream mode keeps the old
+  // sentence-by-sentence behaviour.
+  const segmenter = summaryMode ? null : new SentenceSegmenter()
+  if (segmenter) sessionSegmenters.set(sessionId, segmenter)
+  let raw = ''
   let flushed = false
   let completed = false
   let finishReason: unknown = null
   const flushOnce = (): void => {
     if (flushed) return
     flushed = true
-    for (const s of segmenter.flush()) queue.enqueue(sessionId, s)
+    if (segmenter) {
+      for (const s of segmenter.flush()) queue.enqueue(sessionId, s)
+      return
+    }
+    const speechText = speechForReply(raw.slice(0, MAX_SUMMARY_INPUT), speech)
+    if (!speechText) return
+    const { sentences, tail } = splitSentences(speechText)
+    for (const s of [...sentences, tail]) {
+      const t = s.trim()
+      if (t) queue.enqueue(sessionId, t)
+    }
   }
   try {
     for await (const chunk of inner) {
       if (chunk.type === 'text-delta' && chunk.text) {
-        for (const s of segmenter.feed(chunk.text)) queue.enqueue(sessionId, s)
+        if (segmenter) {
+          for (const s of segmenter.feed(chunk.text)) queue.enqueue(sessionId, s)
+        } else if (raw.length < MAX_SUMMARY_INPUT) {
+          raw += chunk.text
+        }
       }
       if (chunk.type === 'finish') finishReason = chunk.reason
       yield chunk

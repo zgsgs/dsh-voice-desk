@@ -19,6 +19,8 @@
 | 9 | `src/client.tsx` | `skip()` 硬停：暂停、清队列、调 `/cancel`、断开 SSE 1.2s 后重连 | 打断后不让旧回复继续读出来 |
 | 10 | `src/index.ts` + `src/tts-queue.ts` | `llm/stream` 用 `WeakSet` 只接管一次；队列按 `sessionId + 文本`（5s 窗口）丢弃重复入队 | **真正的“每句念两遍”根因**：同一模型流被宿主包了两层，两次都进了 TTS |
 | 11 | `src/index.ts` | `options.purpose !== undefined` 的请求不朗读 | 标题、上下文压缩、auto-review 是辅助调用，不该念出来 |
+| 12 | `src/speech.ts` | 新增朗读前清洗：去 Markdown/链接/代码/emoji，表格转「列名 + 最高/最低」口语描述 | 原文朗读会把 `**`、`\|`、`---` 念出来，表格整行照读听不出重点 |
+| 13 | `src/index.ts` | `speech.mode=summary`：整轮生成结束后摘要再入 TTS 队列；`stream` 保留逐句低延迟 | 长回复逐字念，寒暄与铺垫盖过结论 |
 
 ## 配置
 
@@ -38,6 +40,12 @@
       echoReference: false
       mode: toggle
       hotkey: Control
+    speech:
+      clean: true
+      mode: summary
+      maxChars: 180
+      maxSentences: 3
+      summarizeThreshold: 80
 ```
 
 ## 安装到本机 profile

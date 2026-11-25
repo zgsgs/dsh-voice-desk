@@ -4,10 +4,27 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.2] — 2026-11-26
+
+### Added
+
+- `speech` 配置组：`clean`（默认 true）、`mode`（`summary` / `stream`）、`maxChars`（180）、`maxSentences`（3）、`summarizeThreshold`（80）。
+- `src/speech.ts`：朗读前清洗（Markdown 标记、链接、代码块、HTML、emoji→状态词）+ 表格转口语描述（说清哪一列最高/最低、对应哪一行）+ 长回复要点摘要（保留结论、数字、待办，丢弃寒暄与收尾客套）。
+- `test/speech.test.mjs`：19 条断言覆盖清洗、表格、emoji、块级标记、摘要、短回复不摘要。
+
+### Changed
+
+- 默认 `speech.mode = summary`：整轮回复生成完再朗读摘要，短回复（≤80 字）仍原样朗读；要恢复逐句低延迟改成 `stream`。
+
+### Known limitations
+
+- `summary` 模式要等回复生成结束才开口，长回复首次出声会变晚。
+- 摘要为规则抽取（无模型改写），极端结构（深层嵌套列表、超长单句）可能只保留结论句。
+- 表格只读最高/最低行，不逐行念。
+
 ### 文档
 
-- 引入平台中立的 `docs/workflow/WORKFLOW.md` 母本与 `docs/workflow/ADAPT-DSH.md` 适配层：工单闭环、A/B/C 分诊、门禁清单、发版与上游同步口径与 `dsh-course-desk` 对齐。
-- `docs/DEVELOPMENT.md` 改为本仓库执行版，指向母本与适配层。
+- 引入 `docs/workflow/WORKFLOW.md` 母本与 `ADAPT-DSH.md` 适配层；`DEVELOPMENT.md` 改为执行版。
 
 ## [0.8.2-desk.1] — 2026-11-25
 

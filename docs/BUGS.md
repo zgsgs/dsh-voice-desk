@@ -21,6 +21,7 @@
 | BUG-005 | TTS 与麦克风分属不同 AudioContext，回声参考接线报错 | P2 | `src/asr.ts` | 已修复 | 0.8.2 | 0.8.2-desk.1 | — |
 | BUG-006 | 宿主重启时 `/config` 一次失败，麦克风永久不可用 | P2 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.1 | — |
 | BUG-007 | 会话标题、上下文压缩、auto-review 也被朗读出来 | P3 | `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.1 | — |
+| BUG-008 | 语音朗读原文含 Markdown 标记、表格整行照读、长回复念铺垫 | P2 | `src/speech.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.2 | #2 |
 
 ## 明细
 

@@ -1,26 +1,21 @@
-// Duplicate-tap regression test.
+// Wrapper-route regression test.
 //
-// dsh can route one llm/stream through the voice tap twice (one registration
-// per runtime face); both wrappers then enqueue the same sentences and the
-// assistant reads every line twice. The queue-level guard must collapse
-// identical sentences inside its window while still speaking genuine repeats
-// after the window (or a different sentence immediately).
+// @liustack/modlens (and any similar vision route) registers a synthetic
+// adapter whose stream() re-enters the whole llm/stream waterfall with
+// `{ ...options, provider: upstream, via: wrapperId }`. Both hops carry the
+// identical reply, so a tap that speaks every llm/stream synthesizes each
+// sentence twice. The voice tap must speak the outer hop only, pass the
+// forwarded hop through untouched, and still speak a line that genuinely
+// repeats (no text-window dedupe swallowing it).
 
-import { MsEdgeTTS } from 'msedge-tts'
+const { apply, TtsQueue } = await import('../lib/index.js')
 
-const synthesized = []
-MsEdgeTTS.prototype.setMetadata = async () => {}
-MsEdgeTTS.prototype.toStream = async (text) => {
-  synthesized.push(text)
-  return {
-    audioStream: (async function* () {
-      // Minimal MP3-ish payload; the queue only checks the frame sync word.
-      yield Buffer.from([0xff, 0xfb, 0x90, 0x64])
-    })(),
-  }
+// Record what the tap hands to the TTS queue; synthesis itself is covered by
+// the queue and integration tests.
+const spoken = []
+TtsQueue.prototype.enqueue = function (sessionId, text) {
+  spoken.push(text)
 }
-
-const { TtsQueue } = await import('../lib/tts-queue.js')
 
 let failures = 0
 function assert(cond, label) {
@@ -31,31 +26,76 @@ function assert(cond, label) {
   }
 }
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const listeners = new Map()
+const ctx = {
+  on(name, fn) {
+    listeners.set(name, fn)
+  },
+  effect(fn) {
+    const r = fn()
+    return typeof r === 'function' ? r : () => {}
+  },
+  webServer: {
+    register() {
+      return () => {}
+    },
+  },
+}
 
-const queue = new TtsQueue()
-const frames = []
-queue.subscribe((f) => frames.push(f))
+apply(ctx, {
+  basePath: '/dsh-voice-api',
+  voice: 'zh-CN-XiaoxiaoNeural',
+  enabled: true,
+  cacheDir: '/tmp/dsh-voice-test-cache',
+  asr: {
+    model: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
+    modelHost: 'https://huggingface.co',
+    language: 'auto',
+    useItn: true,
+    autoSend: false,
+    mode: 'toggle',
+    hotkey: 'Control',
+  },
+})
 
-queue.enqueue('sess-dup', '同一句话。')
-await wait(150)
-queue.enqueue('sess-dup', '同一句话。')
-await wait(250)
+const tap = listeners.get('llm/stream')
+if (!tap) throw new Error('llm/stream listener not registered')
 
-assert(synthesized.length === 1, `identical sentence synthesized once (${synthesized.length})`)
-assert(frames.length === 1, `one audio frame emitted (${frames.length})`)
+const streamOf = (text) =>
+  async function* () {
+    yield { type: 'text-delta', text }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+const drain = async (it) => {
+  for await (const _ of it) void _
+}
 
-queue.enqueue('sess-dup', '换一句。')
-await wait(250)
-assert(synthesized.length === 2, `a different sentence still speaks (${synthesized.length})`)
-assert(frames.length === 2, `second frame emitted (${frames.length})`)
+// 1. The outer hop speaks once, sentence by sentence.
+await drain(tap({ sessionId: 'sess-wrap' }, () => streamOf('第一句。第二句。')()))
+assert(
+  JSON.stringify(spoken) === JSON.stringify(['第一句。', '第二句。']),
+  `outer hop speaks exactly once (${JSON.stringify(spoken)})`,
+)
 
-// A genuinely repeated line after the dedupe window is spoken again.
-queue.queues.get('sess-dup').recent.set('同一句话。', Date.now() - 8000)
-queue.enqueue('sess-dup', '同一句话。')
-await wait(250)
-assert(synthesized.length === 3, `a repeat after the window speaks again (${synthesized.length})`)
+// 2. The forwarded hop (modlens re-dispatch) passes through and stays silent.
+spoken.length = 0
+const forwarded = { sessionId: 'sess-wrap', via: 'modlens', provider: 'upstream' }
+await drain(tap(forwarded, () => streamOf('不该被朗读。'))())
+assert(spoken.length === 0, `forwarded hop is not spoken (${JSON.stringify(spoken)})`)
 
-await queue.close()
+// 3. A line that genuinely repeats still speaks both times.
+spoken.length = 0
+await drain(tap({ sessionId: 'sess-wrap' }, () => streamOf('再说一次。')()))
+await drain(tap({ sessionId: 'sess-wrap' }, () => streamOf('再说一次。')()))
+assert(
+  spoken.filter((t) => t === '再说一次。').length === 2,
+  `a genuine repeat speaks twice (${JSON.stringify(spoken)})`,
+)
+
+// 4. Auxiliary model calls (purpose set) stay silent.
+spoken.length = 0
+await drain(tap({ sessionId: 'sess-wrap', purpose: 'session-title' }, () => streamOf('标题。'))())
+assert(spoken.length === 0, `purpose calls are not spoken (${JSON.stringify(spoken)})`)
+
 console.log(failures === 0 ? '\nALL DUPLICATE-TAP TESTS PASSED' : `\n${failures} TEST(S) FAILED`)
 process.exit(failures === 0 ? 0 : 1)

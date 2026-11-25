@@ -24,6 +24,7 @@ const config = {
   basePath: '/dsh-voice-api',
   voice: 'zh-CN-XiaoxiaoNeural',
   enabled: true,
+  speech: { clean: true, mode: 'stream', maxChars: 180, maxSentences: 3, summarizeThreshold: 80 },
   asr: {
     model: 'onnx-community/whisper-base',
     modelHost: 'https://huggingface.co',
