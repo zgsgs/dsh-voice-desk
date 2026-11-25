@@ -114,7 +114,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       maxChars: 180                        # 摘要朗读字数上限
       maxSentences: 3                      # 摘要保留句数
       summarizeThreshold: 80               # 短于此长度不摘要，原样朗读
-      english: skip                        # 英文整句不朗读（中文音色读英文会串音）；read=照读
+      english: auto                        # auto=混排中英文都念、纯英文静默；skip=只念中文；read=全念
     asr:
       model: csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
       modelHost: https://huggingface.co    # 国内可改为 https://hf-mirror.com

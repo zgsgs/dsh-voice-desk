@@ -47,7 +47,7 @@
       maxChars: 180
       maxSentences: 3
       summarizeThreshold: 80
-      english: skip
+      english: auto
 ```
 
 ## 安装到本机 profile

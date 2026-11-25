@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.4] — 2026-11-26
+
+### Changed
+
+- `speech.english` 默认改为 `auto`：中英混排中英文都朗读；纯英文回复仍静默（中文音色硬读不可用）。
+- 新增 `skip`（只念中文）与 `read`（全部照读）两个显式取值。
+
+### 文档
+
+- README、DESKTOP-FORK 同步 `english: auto`。
+
 ## [0.8.2-desk.3] — 2026-11-26
 
 ### Added

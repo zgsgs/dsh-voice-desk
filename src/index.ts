@@ -126,7 +126,7 @@ export const Config: z<Config> = z.object({
       maxChars: z.number().min(40).max(600).default(180),
       maxSentences: z.number().min(1).max(6).default(3),
       summarizeThreshold: z.number().min(20).max(400).default(80),
-      english: z.union([z.const('skip'), z.const('read')]).default('skip'),
+      english: z.union([z.const('auto'), z.const('skip'), z.const('read')]).default('auto'),
     })
     .default({}),
 })
@@ -145,7 +145,7 @@ export function apply(ctx: Context, config: Config): void {
     maxChars: 180,
     maxSentences: 3,
     summarizeThreshold: 80,
-    english: 'skip',
+    english: 'auto',
   }
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {

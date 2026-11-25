@@ -97,15 +97,23 @@ function assert(cond, label, extra) {
   assert(out.includes('看') && out.includes('文件'), 'surrounding words kept', out)
 }
 
-// 12. English sentences inside a Chinese reply are skipped by default
+// 12. mixed replies speak both languages by default (`auto`)
 {
   const raw = '已修复。The plugin now cleans Markdown before synthesis. 你重新加载插件就行。'
   const out = speechForReply(raw, { mode: 'stream' })
-  assert(!out.includes('plugin'), 'english sentence dropped', out)
+  assert(out.includes('plugin'), 'english sentence kept in mixed reply', out)
   assert(out.includes('已修复') && out.includes('重新加载'), 'chinese sentences kept', out)
 }
 
-// 13. a fully English reply produces no speech (no garbled reading)
+// 12b. `english: skip` still drops English sentences
+{
+  const raw = '已修复。The plugin now cleans Markdown before synthesis. 你重新加载插件就行。'
+  const out = speechForReply(raw, { mode: 'stream', english: 'skip' })
+  assert(!out.includes('plugin'), 'english dropped when skip', out)
+  assert(out.includes('已修复') && out.includes('重新加载'), 'chinese kept when skip', out)
+}
+
+// 13. an all-English reply stays silent even in `auto`
 {
   const out = speechForReply('All tests passed. Version 0.8.2 is ready to ship.', { mode: 'summary' })
   assert(out === '', 'all-english reply not spoken', JSON.stringify(out))
