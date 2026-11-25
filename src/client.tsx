@@ -546,11 +546,10 @@ export function ReplayButton({ messageId, speak }: ReplayProps): React.ReactElem
       aria-label="朗读这条回复"
       onClick={() => speak(messageId)}
     >
-      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-        <path
-          d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"
-          fill="currentColor"
-        />
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+        <path d="M19 5a10 10 0 0 1 0 14" />
       </svg>
     </button>
   )
@@ -596,11 +595,17 @@ const UI_CSS = `
    quiet until hover. Anything hand-rolled here looked foreign next to the
    built-in copy / branch icons. */
 .dshv-icon-btn {
-  width: 28px; height: 28px; padding: 6px; flex: none;
+  width: 28px; height: 28px; padding: 0; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   border: none; border-radius: var(--dsw-radius-sm, 6px);
   background: transparent; color: var(--dsw-alias-label-tertiary, #8b949e);
   cursor: pointer;
+}
+/* Same drawing language as the harness dictation icon: 1.5px outline on a
+   24px grid with rounded joins, so the three buttons read as one family. */
+.dshv-icon-btn svg {
+  fill: none; stroke: currentColor; stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round;
 }
 .dshv-icon-btn:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.14));
@@ -903,15 +908,11 @@ function SendKeyMicCover({
           }}
         />
       ) : (
-        <svg viewBox="0 0 24 24" width={size * 0.52} height={size * 0.52} aria-hidden="true">
-          <path
-            fill="currentColor"
-            d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z"
-          />
-          <path
-            fill="currentColor"
-            d="M17.3 11a.9.9 0 0 0-1.8 0 3.5 3.5 0 0 1-7 0 .9.9 0 0 0-1.8 0 5.3 5.3 0 0 0 4.4 5.2v1.9h-1.7a.9.9 0 0 0 0 1.8h5.2a.9.9 0 0 0 0-1.8h-1.7v-1.9A5.3 5.3 0 0 0 17.3 11Z"
-          />
+        <svg viewBox="0 0 24 24" width={size * 0.52} height={size * 0.52} aria-hidden="true"
+          fill="none" stroke="#fff" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z" />
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+          <path d="M12 19v3" />
         </svg>
       )}
     </div>
@@ -1518,11 +1519,10 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   const indicator = busy ? (
     <span className="dshv-spinner" />
   ) : (
-    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zm-6 9a6 6 0 0 0 12 0h-2a4 4 0 0 1-8 0H6zm5 6.5V21h2v-2.5h-2z"
-        fill="currentColor"
-      />
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z" />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <path d="M12 19v3" />
     </svg>
   )
 
@@ -1570,12 +1570,8 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         aria-pressed={callMode}
         title={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
       >
-        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M6.6 3.5c.5-.5 1.4-.4 1.9.1l2 2.4c.4.5.3 1.2-.2 1.6l-1 .8c-.3.3-.4.7-.2 1.1 1 2.1 2.7 3.8 4.8 4.8.4.2.9.1 1.1-.2l.8-1c.4-.5 1.1-.6 1.6-.2l2.4 2c.5.4.5 1.3.1 1.8-1.2 1.4-3 2.1-4.7 1.5-6-1.8-10.7-6.5-12.5-12.5-.6-1.7.1-3.5 1.5-4.7l.4-.5z"
-            fill="currentColor"
-            opacity="0.9"
-          />
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l2.02-2.02a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
         </svg>
       </button>
     </>
