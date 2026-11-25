@@ -106,7 +106,8 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
   config:
     basePath: /dsh-voice-api               # HTTP 路由前缀（/dsh-voice-api/config 始终可作为引导路径）
     enabled: true                          # 关闭后不再挂接 llm/stream
-    voice: zh-CN-XiaoxiaoNeural            # Edge TTS 音色
+    voice: zh-CN-XiaoxiaoNeural
+    voiceEn: en-US-AriaNeural            # Edge TTS 音色
     cacheDir: ~/.cache/dsh-voice/models    # 模型磁盘缓存目录
     speech:
       clean: true                          # 朗读前清洗 Markdown；表格转成「最高/最低」口语描述
@@ -114,7 +115,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       maxChars: 180                        # 摘要朗读字数上限
       maxSentences: 3                      # 摘要保留句数
       summarizeThreshold: 80               # 短于此长度不摘要，原样朗读
-      english: auto                        # auto=混排中英文都念、纯英文静默；skip=只念中文；read=全念
+      english: read                        # read=全部朗读（英文走英文音色）；skip=只念中文
     asr:
       model: csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
       modelHost: https://huggingface.co    # 国内可改为 https://hf-mirror.com

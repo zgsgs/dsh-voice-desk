@@ -90,6 +90,7 @@ export interface AsrRuntimeConfig {
 export interface Config {
   basePath: string
   voice: string
+  voiceEn: string
   enabled: boolean
   cacheDir: string
   asr: AsrRuntimeConfig
@@ -99,6 +100,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   basePath: z.string().default('/dsh-voice-api'),
   voice: z.string().default('zh-CN-XiaoxiaoNeural'),
+  voiceEn: z.string().default('en-US-AriaNeural'),
   enabled: z.boolean().default(true),
   cacheDir: z.string().default(join(os.homedir(), '.cache', 'dsh-voice', 'models')),
   asr: z
@@ -126,7 +128,7 @@ export const Config: z<Config> = z.object({
       maxChars: z.number().min(40).max(600).default(180),
       maxSentences: z.number().min(1).max(6).default(3),
       summarizeThreshold: z.number().min(20).max(400).default(80),
-      english: z.union([z.const('auto'), z.const('skip'), z.const('read')]).default('auto'),
+      english: z.union([z.const('read'), z.const('skip')]).default('read'),
     })
     .default({}),
 })
@@ -136,7 +138,7 @@ export function apply(ctx: Context, config: Config): void {
 
   // --- SSE fan-out: every client connection receives every voice frame. ---
   const clients = new Set<(frame: VoiceFrame) => void>()
-  const queue = new TtsQueue({ voice: config.voice })
+  const queue = new TtsQueue({ voice: config.voice, voiceEn: config.voiceEn })
   // Test stubs and older configs may omit `speech`; fall back to the schema
   // defaults instead of crashing the tap.
   const speech: Required<SpeechOptions> = config.speech ?? {
@@ -145,7 +147,7 @@ export function apply(ctx: Context, config: Config): void {
     maxChars: 180,
     maxSentences: 3,
     summarizeThreshold: 80,
-    english: 'auto',
+    english: 'read',
   }
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {

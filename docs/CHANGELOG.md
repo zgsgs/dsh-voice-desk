@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.5] — 2026-11-26
+
+### Added
+
+- `voiceEn`（默认 `en-US-AriaNeural`）：英文音色，与中文 `voice` 分开。
+- `splitByLanguage`：按脚本切分句子，中英文片段分别路由到对应音色；数字/标点随前一段。
+- `test/mixed-voice.test.mjs`：混排切分、纯英文、数字归属、短英文词不切换。
+
+### Changed
+
+- `speech.english` 默认改为 `read`：纯英文回复也用英文音色正常朗读，不再静默。
+- TTS 队列改为每个音色一条 `MsEdgeTTS` 连接（换音色不再触发重连）。
+- 电话号码属于正常内容，继续朗读；网址/邮箱/本地路径仍移除。
+
 ## [0.8.2-desk.4] — 2026-11-26
 
 ### Changed

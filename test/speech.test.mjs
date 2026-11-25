@@ -113,10 +113,16 @@ function assert(cond, label, extra) {
   assert(out.includes('已修复') && out.includes('重新加载'), 'chinese kept when skip', out)
 }
 
-// 13. an all-English reply stays silent even in `auto`
+// 13. an all-English reply is kept: the English voice reads it
 {
-  const out = speechForReply('All tests passed. Version 0.8.2 is ready to ship.', { mode: 'summary' })
-  assert(out === '', 'all-english reply not spoken', JSON.stringify(out))
+  const out = speechForReply('All tests passed. Version 0.8.2 is ready to ship.', { mode: 'stream' })
+  assert(out.includes('All tests passed'), 'all-english reply kept', out)
+}
+
+// 13b. phone numbers are content, not noise
+{
+  const out = cleanForSpeech('客服电话 400-800-1234，工作日打。')
+  assert(out.includes('400-800-1234'), 'phone number kept', out)
 }
 
 // 14. english: 'read' restores the old behaviour

@@ -25,17 +25,16 @@ export interface SpeechOptions {
   maxSentences?: number
   /** Replies at or below this length are spoken verbatim (after cleaning). */
   summarizeThreshold?: number
-  /** English handling: `auto` (default) speaks English sentences in a mixed
-   *  reply but stays silent for an all-English one; `skip` drops English;
-   *  `read` reads everything. */
-  english?: 'auto' | 'skip' | 'read'
+  /** English handling: `read` (default) speaks English — the queue routes it
+   *  to the English voice; `skip` drops English sentences (Chinese-only). */
+  english?: 'read' | 'skip'
 }
 
 const DEFAULTS = {
   maxChars: 180,
   maxSentences: 3,
   summarizeThreshold: 80,
-  english: 'auto' as const,
+  english: 'read' as const,
 }
 
 const EMOJI_WORDS: Array<[RegExp, string]> = [
@@ -314,13 +313,9 @@ export function speechForReply(raw: string, options: SpeechOptions = {}): string
   let cleaned = clean ? cleanForSpeech(raw) : String(raw ?? '').trim()
   if (!cleaned) return ''
   // `clean: false` means raw passthrough: no shaping, no language filtering.
-  const english = options.english ?? DEFAULTS.english
-  if (clean && english === 'skip') cleaned = dropEnglishSentences(cleaned)
-  // `auto`/`skip`: an all-English reply stays silent — a Chinese voice mangles
-  // it, and digit-only leftovers ("0.8.2") read like noise. Mixed replies keep
-  // both languages.
-  if (clean && english !== 'read' && !CJK_RE.test(cleaned) && /[A-Za-z]/.test(String(raw ?? ''))) {
-    return ''
+  // English is spoken by the English voice; `skip` is for Chinese-only output.
+  if (clean && (options.english ?? DEFAULTS.english) === 'skip') {
+    cleaned = dropEnglishSentences(cleaned)
   }
   if (!cleaned) return ''
   if ((options.mode ?? 'summary') === 'summary') return summarizeForSpeech(cleaned, options)

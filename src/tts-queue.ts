@@ -5,6 +5,11 @@
  * deltas and enqueues sentences. Synthesis runs on a background pump so the
  * model stream is never blocked by network/audio work.
  *
+ * Language routing: one Edge TTS connection per voice (switching voices with
+ * `setMetadata` reopens the WebSocket, so it must not happen per sentence).
+ * A queued sentence is split into script runs; Chinese runs go to the Chinese
+ * voice, English runs to the English voice.
+ *
  * Barge-in: `cancel()` bumps the session epoch, which drops queued sentences
  * AND discards the in-flight synthesis result, so a user interrupt truly
  * silences the assistant instead of letting the current sentence leak out.
@@ -23,6 +28,13 @@ export interface VoiceFrame {
 
 export type FrameListener = (frame: VoiceFrame) => void
 
+export type SpeechLang = 'zh' | 'en'
+
+export interface SpeechRun {
+  text: string
+  lang: SpeechLang
+}
+
 const MP3_MAGIC = 0xff
 /** First retry delay after a failed TTS handshake; doubles every attempt. */
 const RETRY_BASE_MS = 1000
@@ -31,8 +43,63 @@ const RETRY_MAX_MS = 30_000
 /** Give up (and drop the pending sentences) after this many consecutive fails. */
 const MAX_RETRIES = 5
 
+const CJK_CHAR = /[\u3400-\u4dbf\u4e00-\u9fff]/
+const LATIN_CHAR = /[A-Za-z]/
+/** Runs shorter than this are left to the Chinese voice: too short to justify
+ *  a voice switch (it would chop the sentence into unlistenable pieces). */
+const MIN_EN_LETTERS = 4
+
+/**
+ * Split text into Chinese / English runs for voice routing.
+ *
+ * Digits, punctuation and spaces carry no language: they inherit the previous
+ * run, so "共 12 个" stays one Chinese run and "Version 0.8.2" one English run.
+ */
+export function splitByLanguage(text: string): SpeechRun[] {
+  const chunks: string[] = []
+  let buf = ''
+  let current: SpeechLang | null = null
+  const flush = (): void => {
+    if (buf) chunks.push(buf)
+    buf = ''
+  }
+  for (const ch of text) {
+    let script: SpeechLang | null = null
+    if (CJK_CHAR.test(ch)) script = 'zh'
+    else if (LATIN_CHAR.test(ch)) script = 'en'
+    if (script === null) {
+      buf += ch
+      continue
+    }
+    if (current !== null && script !== current) flush()
+    current = script
+    buf += ch
+  }
+  flush()
+
+  const runs: SpeechRun[] = []
+  for (const chunk of chunks) {
+    const letters = (chunk.match(/[A-Za-z]/g) ?? []).length
+    const cjk = (chunk.match(new RegExp(CJK_CHAR.source, 'g')) ?? []).length
+    let lang: SpeechLang
+    if (letters === 0 && cjk === 0) {
+      // Pure punctuation/digits: speak with whatever came before.
+      lang = runs[runs.length - 1]?.lang ?? 'zh'
+    } else {
+      lang = letters >= MIN_EN_LETTERS && cjk === 0 ? 'en' : 'zh'
+    }
+    const trimmed = chunk.trim()
+    if (!trimmed) continue
+    const prev = runs[runs.length - 1]
+    if (prev && prev.lang === lang) prev.text += trimmed
+    else runs.push({ text: trimmed, lang })
+  }
+  return runs
+}
+
 interface QueuedSentence {
   text: string
+  lang: SpeechLang
   epoch: number
 }
 
@@ -48,32 +115,49 @@ interface SessionQueue {
   retry: ReturnType<typeof setTimeout> | null
 }
 
+interface Engine {
+  tts: MsEdgeTTS
+  ready: Promise<void> | null
+}
+
 export class TtsQueue {
-  private readonly tts = new MsEdgeTTS()
   private readonly queues = new Map<string, SessionQueue>()
   private readonly listeners = new Set<FrameListener>()
-  private readonly voice: string
+  private readonly voices: Record<SpeechLang, string>
+  private readonly engines = new Map<SpeechLang, Engine>()
   private readonly prosody?: ProsodyOptions
-  private ready: Promise<void> | null = null
 
-  constructor(options: { voice?: string; prosody?: ProsodyOptions } = {}) {
-    this.voice = options.voice ?? 'zh-CN-XiaoxiaoNeural'
+  constructor(options: { voice?: string; voiceEn?: string; prosody?: ProsodyOptions } = {}) {
+    this.voices = {
+      zh: options.voice ?? 'zh-CN-XiaoxiaoNeural',
+      en: options.voiceEn ?? 'en-US-AriaNeural',
+    }
     this.prosody = options.prosody
   }
 
-  /** Initialize the Edge TTS WebSocket once (lazy, re-runnable after close). */
-  private async ensureReady(): Promise<void> {
-    if (this.ready) return this.ready
-    this.ready = this.tts
-      .setMetadata(this.voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
+  private engineFor(lang: SpeechLang): Engine {
+    let engine = this.engines.get(lang)
+    if (!engine) {
+      engine = { tts: new MsEdgeTTS(), ready: null }
+      this.engines.set(lang, engine)
+    }
+    return engine
+  }
+
+  /** Initialize one voice's Edge TTS WebSocket once (re-runnable after close). */
+  private async ensureReady(lang: SpeechLang): Promise<void> {
+    const engine = this.engineFor(lang)
+    if (engine.ready) return engine.ready
+    engine.ready = engine.tts
+      .setMetadata(this.voices[lang], OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
         wordBoundaryEnabled: false,
         sentenceBoundaryEnabled: false,
       })
       .catch((e) => {
-        this.ready = null
+        engine.ready = null
         throw e
       })
-    return this.ready
+    return engine.ready
   }
 
   subscribe(listener: FrameListener): () => void {
@@ -85,6 +169,8 @@ export class TtsQueue {
 
   /** Enqueue one sentence for a session; starts the pump if idle. */
   enqueue(sessionId: string, text: string): void {
+    const runs = splitByLanguage(text)
+    if (runs.length === 0) return
     let q = this.queues.get(sessionId)
     if (!q) {
       q = {
@@ -97,7 +183,7 @@ export class TtsQueue {
       }
       this.queues.set(sessionId, q)
     }
-    q.pending.push({ text, epoch: q.epoch })
+    for (const run of runs) q.pending.push({ text: run.text, lang: run.lang, epoch: q.epoch })
     void this.pump(sessionId, q)
   }
 
@@ -163,12 +249,15 @@ export class TtsQueue {
     if (q.busy || q.retry !== null) return
     q.busy = true
     try {
-      await this.ensureReady()
-      q.failures = 0
       while (q.pending.length > 0) {
-        const item = q.pending.shift()!
+        const item = q.pending[0]
+        // Handshake first, without shifting: a failure keeps the sentence for
+        // the retry instead of dropping it.
+        await this.ensureReady(item.lang)
+        q.failures = 0
+        q.pending.shift()
         try {
-          const { audioStream } = await this.tts.toStream(item.text)
+          const { audioStream } = await this.engineFor(item.lang).tts.toStream(item.text)
           const chunks: Buffer[] = []
           for await (const chunk of audioStream) {
             chunks.push(chunk as Buffer)
@@ -210,7 +299,9 @@ export class TtsQueue {
 
   async close(): Promise<void> {
     for (const q of this.queues.values()) this.clearRetry(q)
-    await this.tts.close()
-    this.ready = null
+    for (const engine of this.engines.values()) {
+      await engine.tts.close()
+      engine.ready = null
+    }
   }
 }

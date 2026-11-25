@@ -24,6 +24,7 @@
 | BUG-008 | 语音朗读原文含 Markdown 标记、表格整行照读、长回复念铺垫 | P2 | `src/speech.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.2 | #2 |
 | BUG-009 | 朗读仍念裸网址/邮箱/本地路径，英文按原文硬读 | P2 | `src/speech.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.3 | #3 |
 | BUG-010 | 默认 `english: skip` 把混排里的英文也删了，信息缺失 | P2 | `src/speech.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.4 | #4 |
+| BUG-011 | 纯英文静默、混排英文也用中文音色读 | P2 | `src/tts-queue.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.5 | #5 |
 
 ## 明细
 
