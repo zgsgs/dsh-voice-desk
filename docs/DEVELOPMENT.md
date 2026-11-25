@@ -41,7 +41,7 @@ npm test           # 宿主 6 组 + 客户端 vitest 61 例
 
 ## 6. 版本管理（SemVer + Tag）
 
-- 修复升 PATCH，新功能升 MINOR，不兼容升 MAJOR；桌面专属版本用 `-desk.N` 后缀。
+- 上游同步期：桌面分支沿用「上游版本号 + `-desk.N`」（如 `0.8.2-desk.1`），N 为桌面迭代序号；准备独立发布或上游合入后，再按 SemVer 升 PATCH/MINOR/MAJOR。
 - `package.json` 与 `docs/CHANGELOG.md` 同步更新，再打带注释标签：
 
 ```bash
