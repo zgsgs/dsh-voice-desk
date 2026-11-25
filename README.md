@@ -138,6 +138,16 @@ with the dsh host running:
 npm run prefetch          # uses http://127.0.0.1:3080 by default
 ```
 
+## Development management
+
+This desktop fork follows the `dsh-course-desk` workflow:
+
+- [docs/BUGS.md](./docs/BUGS.md) — bug ledger (ID / severity / status / issue)
+- [docs/CHANGELOG.md](./docs/CHANGELOG.md) — version history
+- [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) — report → reproduce → gate → commit → tag → review
+- [docs/lessons-learned.md](./docs/lessons-learned.md) — reusable pitfalls
+- [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md) — the 11 desktop differences
+
 ## Install
 
 ```sh

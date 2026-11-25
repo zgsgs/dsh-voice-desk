@@ -22,6 +22,16 @@ DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 
 - **不阻塞模型流**：对 `llm/stream` 是无损 tap，每个 chunk 原样透传，分句与合成完全旁路进行。
 - **模型缓存与断点续传**：模型文件通过 host 端缓存代理下载并落盘，支持 Range 与 `.part` 续传，也支持 HuggingFace 镜像。
 
+## 开发管理
+
+本分支按 `dsh-course-desk` 的流程管理：
+
+- [docs/BUGS.md](./docs/BUGS.md)：缺陷台账（编号 / 定级 / 状态 / Issue）
+- [docs/CHANGELOG.md](./docs/CHANGELOG.md)：版本变更
+- [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md)：登记 → 复现 → 门禁 → 提交 → 版本 → 复盘
+- [docs/lessons-learned.md](./docs/lessons-learned.md)：可迁移的避坑清单
+- [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)：与上游的 11 条差异
+
 ## 环境要求
 
 - Node.js ≥ 22.19 或 ≥ 24（依赖 `node:zlib` 的 zstd API）
