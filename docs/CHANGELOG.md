@@ -2,6 +2,13 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 SemVer。版本号与 `package.json` 保持同步。
 
+## [Unreleased]
+
+### 文档
+
+- 引入平台中立的 `docs/workflow/WORKFLOW.md` 母本与 `docs/workflow/ADAPT-DSH.md` 适配层：工单闭环、A/B/C 分诊、门禁清单、发版与上游同步口径与 `dsh-course-desk` 对齐。
+- `docs/DEVELOPMENT.md` 改为本仓库执行版，指向母本与适配层。
+
 ## [0.8.2-desk.1] — 2026-11-25
 
 桌面版首个受管版本。基线：`haoku123/dsh-voice` 0.8.2（MIT）。

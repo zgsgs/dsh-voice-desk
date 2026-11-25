@@ -28,7 +28,9 @@ DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 
 
 - [docs/BUGS.md](./docs/BUGS.md)：缺陷台账（编号 / 定级 / 状态 / Issue）
 - [docs/CHANGELOG.md](./docs/CHANGELOG.md)：版本变更
-- [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md)：登记 → 复现 → 门禁 → 提交 → 版本 → 复盘
+- [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md)：登记 → 分诊 → 门禁 → 提交 → 版本 → 闭环 → 复盘（执行版）
+- [docs/workflow/WORKFLOW.md](./docs/workflow/WORKFLOW.md)：平台中立的流程母本（沿用课程工作台）
+- [docs/workflow/ADAPT-DSH.md](./docs/workflow/ADAPT-DSH.md)：本仓库在 DSH 宿主的落地口径（工单/门禁/发版/重载）
 - [docs/lessons-learned.md](./docs/lessons-learned.md)：可迁移的避坑清单
 - [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)：与上游的 11 条差异
 
