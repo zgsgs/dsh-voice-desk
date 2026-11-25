@@ -232,6 +232,25 @@ describe('MicButton', () => {
     await waitFor(() => expect(screen.getByText('voice error')).toBeTruthy())
     expect(screen.getByTitle(/offline/)).toBeTruthy()
   })
+
+  it('offers a call-mode switch beside the mic', async () => {
+    const { container } = render(<MicButton {...noopBarge} />)
+    await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    const call = container.querySelector('[data-dshv="call"]') as HTMLElement
+    expect(call).toBeTruthy()
+    expect(call.getAttribute('aria-pressed')).toBe('false')
+
+    await act(async () => {
+      fireEvent.click(call)
+    })
+    expect(call.getAttribute('aria-pressed')).toBe('true')
+    expect(engineHandles.current!.start).toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(call)
+    })
+    expect(call.getAttribute('aria-pressed')).toBe('false')
+  })
 })
 
 describe('MicButton press-to-talk', () => {

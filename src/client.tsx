@@ -255,6 +255,24 @@ const claimedFrames = new Map<string, number>()
 const CLAIM_DUPLICATE_WINDOW_MS = 4_000
 const CLAIM_TTL_MS = 30_000
 
+/** Local memory of the call-mode switch (survives reloads, per browser). */
+const CALL_MODE_KEY = 'dsh-voice-call-mode'
+function readCallMode(): boolean | null {
+  try {
+    const raw = localStorage.getItem(CALL_MODE_KEY)
+    return raw === null ? null : raw === 'true'
+  } catch {
+    return null
+  }
+}
+function writeCallMode(on: boolean): void {
+  try {
+    localStorage.setItem(CALL_MODE_KEY, on ? 'true' : 'false')
+  } catch {
+    // private mode / disabled storage: the switch still works for this page
+  }
+}
+
 function claimFrame(frame: VoiceFrame): boolean {
   if (!frame || frame.end === true) return true
   const key = `${frame.sessionId}|${frame.text}`
@@ -434,12 +452,12 @@ export function VoicePanel(props: VoicePanelActions): React.ReactElement {
         fontSize: 12,
         fontFamily: 'system-ui, sans-serif',
         pointerEvents: 'auto',
-        background: 'rgba(22, 24, 28, 0.85)',
+        background: 'var(--dsw-alias-bg-layer-1, rgba(22, 24, 28, 0.85))',
         backdropFilter: 'blur(14px)',
         WebkitBackdropFilter: 'blur(14px)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
+        border: '0.5px solid var(--dsw-alias-border-l4, rgba(255, 255, 255, 0.08))',
         boxShadow: '0 8px 28px rgba(0, 0, 0, 0.4)',
-        color: '#e6e8eb',
+        color: 'var(--dsw-alias-label-secondary, #e6e8eb)',
         maxWidth: 480,
         animation: 'dshv-fadein 0.25s ease',
       }}
@@ -481,8 +499,8 @@ export function VoicePanel(props: VoicePanelActions): React.ReactElement {
           onClick={skip}
           style={{
             border: 'none',
-            background: 'rgba(255, 255, 255, 0.14)',
-            color: '#fff',
+            background: 'var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.14))',
+            color: 'var(--dsw-alias-label-primary, #fff)',
             borderRadius: 999,
             padding: '3px 12px',
             fontSize: 11,
@@ -523,7 +541,7 @@ export function ReplayButton({ messageId, speak }: ReplayProps): React.ReactElem
   return (
     <button
       type="button"
-      className="dshv-replay"
+      className="dshv-icon-btn"
       title="朗读这条回复"
       aria-label="朗读这条回复"
       onClick={() => speak(messageId)}
@@ -574,14 +592,39 @@ const UI_CSS = `
   100% { box-shadow: 0 0 0 0 transparent }
 }
 .dshv-skip:hover { background: rgba(255, 255, 255, 0.26) !important }
-.dshv-mic:hover { background: rgba(139, 148, 158, 0.14) !important }
-.dshv-replay {
-  width: 28px; height: 28px; border: none; border-radius: 6px;
-  background: transparent; color: #8b949e; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center; padding: 6px;
+/* Icon buttons follow the harness action-row chrome: 28px, theme tokens,
+   quiet until hover. Anything hand-rolled here looked foreign next to the
+   built-in copy / branch icons. */
+.dshv-icon-btn {
+  width: 28px; height: 28px; padding: 6px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: var(--dsw-radius-sm, 6px);
+  background: transparent; color: var(--dsw-alias-label-tertiary, #8b949e);
+  cursor: pointer;
 }
-.dshv-replay:hover { background: rgba(139, 148, 158, 0.14); color: #c9d1d9 }
-.dshv-mic { touch-action: none }
+.dshv-icon-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.14));
+  color: var(--dsw-alias-label-secondary, #c9d1d9);
+}
+.dshv-icon-btn[data-active='true'] {
+  color: var(--dsw-alias-state-business-primary, #4c8dff);
+  background: var(--dsw-alias-interactive-bg-hover-solid, rgba(127, 127, 127, 0.18));
+}
+.dshv-icon-btn[data-state='recording'] { color: var(--dsw-alias-state-error-primary, #f85149) }
+.dshv-icon-btn[data-state='error'] { color: var(--dsw-alias-state-error-primary, #f85149) }
+.dshv-icon-btn[data-state='busy'] { color: var(--dsw-alias-label-tertiary, #8b949e) }
+.dshv-icon-btn[data-state='recording'] svg { animation: dshv-mic-pulse 1.2s ease-in-out infinite }
+.dshv-visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+@keyframes dshv-mic-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.45 } }
+.dshv-spinner {
+  width: 12px; height: 12px; border-radius: 999px;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor; animation: dshv-spin 0.7s linear infinite;
+}
+.dshv-icon-btn { touch-action: none }
 @keyframes dshv-ptt-in { from { opacity: 0; transform: translateY(10px) scale(0.96) } to { opacity: 1; transform: none } }
 .dshv-ptt-backdrop {
   position: fixed; inset: 0; z-index: 9999;
@@ -915,7 +958,9 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   const [pending, setPending] = useState(false)
   /** Call mode: keep listening again after every spoken reply. */
   const [playing, setPlaying] = useState(false)
+  const [callMode, setCallMode] = useState(false)
   const callActiveRef = useRef(false)
+  const callModeRef = useRef(false)
   const playingRef = useRef(false)
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [holdSource, setHoldSource] = useState<HoldSource>('pointer')
@@ -969,7 +1014,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
    */
   const maybeRestartCall = (): void => {
     if (!callActiveRef.current) return
-    if (configRef.current?.callMode !== true) return
+    if (!callModeRef.current) return
     if (playingRef.current || holdingRef.current) return
     if (engineRef.current === null || engineRef.current.state !== 'idle') return
     if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current)
@@ -1065,6 +1110,23 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
           }
         })
         engineRef.current = engine
+        const stored = readCallMode()
+        const want = stored ?? (c.asr.callMode === true)
+        callModeRef.current = want
+        setCallMode(want)
+        if (want) {
+          callActiveRef.current = true
+          // The switch was already on when the page loaded: start listening.
+          setTimeout(() => {
+            const e = engineRef.current
+            if (e && e.state === 'idle') {
+              void e.start().catch((failure: unknown) => {
+                setError(micErrorMessage(failure))
+                callActiveRef.current = false
+              })
+            }
+          }, 0)
+        }
       })
       .catch((e) => {
         if (cancelled) return
@@ -1107,7 +1169,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     setError(null)
     try {
       if (engine.state === 'idle') {
-        callActiveRef.current = configRef.current?.callMode === true
+        callActiveRef.current = callModeRef.current
         await engine.start()
       } else {
         callActiveRef.current = false
@@ -1116,6 +1178,28 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e))
     }
+  }
+
+  const toggleCall = (): void => {
+    const next = !callModeRef.current
+    callModeRef.current = next
+    setCallMode(next)
+    writeCallMode(next)
+    const engine = engineRef.current
+    if (next) {
+      callActiveRef.current = true
+      // Turning the switch on means "listen now"; if a reply is still playing
+      // the playback-end effect will reopen the mic instead.
+      if (engine && engine.state === 'idle' && !playingRef.current) {
+        void engine.start().catch((failure: unknown) => {
+          setError(micErrorMessage(failure))
+          callActiveRef.current = false
+        })
+      }
+      return
+    }
+    callActiveRef.current = false
+    if (engine && engine.state !== 'idle') void engine.stop().catch(() => undefined)
   }
 
   // Feed the waveform only while the overlay is up: the level callback fires
@@ -1303,7 +1387,9 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     let node = anchor.parentElement
     for (let depth = 0; node && depth < 4; depth++) {
       const buttons = Array.from(node.querySelectorAll('button')).filter(
-        (b) => b !== anchor && !anchor.contains(b),
+        // Our own slot buttons sit in the same trailing cluster; the send key
+        // is the last button that does not belong to the voice plugin.
+        (b) => b !== anchor && !anchor.contains(b) && b.getAttribute('data-dshv') === null,
       )
       if (buttons.length > 0) return buttons[buttons.length - 1] as HTMLElement
       node = node.parentElement
@@ -1419,50 +1505,27 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
 
   useStyle(UI_CSS)
 
-  const busy = asrState === 'transcribing' || asrState === 'loading-model'
-  const indicator = busy ? (
-    // spinner ring while the host is recognizing / loading the model
-    <span
-      style={{
-        width: 10,
-        height: 10,
-        borderRadius: 999,
-        border: '2px solid rgba(188, 140, 255, 0.25)',
-        borderTopColor: STATE_COLOR[asrState],
-        animation: 'dshv-spin 0.7s linear infinite',
-        flexShrink: 0,
-      }}
-    />
-  ) : asrState === 'speech' ? (
-    <EqualizerBars color="#2ea043" height={11} />
-  ) : (
-    <span
-      style={{
-        width: 10,
-        height: 10,
-        borderRadius: 999,
-        background: error ? '#f85149' : STATE_COLOR[asrState],
-        display: 'inline-block',
-        flexShrink: 0,
-        transition: 'background 0.2s ease',
-        ...(asrState === 'recording' && !error
-          ? ({
-              '--dshv-pulse': 'rgba(248, 81, 73, 0.45)',
-              animation: 'dshv-pulse 1.2s ease-out infinite',
-            } as Record<string, unknown>)
-          : {}),
-      }}
-    />
-  )
-
-  // An error must win over the idle label, otherwise a failed host config
-  // fetch silently renders as a normal "mic" button (the full message stays
-  // in the title attribute — the label has to stay composer-sized).
+  // Icon-only chrome still needs a readable state for assistive tech (and the
+  // component tests): painted labels made the two buttons look foreign.
   const label = error
     ? 'voice error'
     : asrState === 'idle'
       ? 'mic'
       : STATE_LABEL[asrState].replace('voice: ', '')
+
+  const busy = asrState === 'transcribing' || asrState === 'loading-model'
+  const micState = error ? 'error' : busy ? 'busy' : asrState === 'recording' ? 'recording' : 'idle'
+  const indicator = busy ? (
+    <span className="dshv-spinner" />
+  ) : (
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zm-6 9a6 6 0 0 0 12 0h-2a4 4 0 0 1-8 0H6zm5 6.5V21h2v-2.5h-2z"
+        fill="currentColor"
+      />
+    </svg>
+  )
+
 
   return (
     <>
@@ -1482,30 +1545,38 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       {error ? <div className="dshv-toast">{error}</div> : null}
       <button
         ref={anchorRef}
-        className="dshv-mic"
+        className="dshv-icon-btn dshv-mic"
+        data-state={micState}
+        data-dshv="mic"
         onClick={toggle}
         {...holdProps}
+        aria-label={error ?? STATE_LABEL[asrState]}
         title={
           error ??
           `${STATE_LABEL[asrState]}（长按说话，松开发送${hotkey ? `；也可长按 ${hotkeyLabel(hotkey)}` : ''}）`
         }
-        style={{
-          border: 'none',
-          background: holding ? 'rgba(63, 185, 80, 0.16)' : 'transparent',
-          cursor: 'pointer',
-          padding: '4px 8px',
-          borderRadius: 8,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          fontSize: 11,
-          fontFamily: 'system-ui, sans-serif',
-          color: error ? '#f85149' : holding ? '#3fb950' : '#8b949e',
-          transition: 'background 0.15s ease, color 0.2s ease',
-        }}
       >
         {indicator}
-        {holding ? (armedCancel ? '松开取消' : '松开发送') : label}
+        <span className="dshv-visually-hidden">
+          {holding ? (armedCancel ? '松开取消' : '松开发送') : label}
+        </span>
+      </button>
+      <button
+        className="dshv-icon-btn"
+        data-dshv="call"
+        data-active={callMode ? 'true' : undefined}
+        onClick={toggleCall}
+        aria-label={callMode ? '关闭通话模式' : '开启通话模式'}
+        aria-pressed={callMode}
+        title={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M6.6 3.5c.5-.5 1.4-.4 1.9.1l2 2.4c.4.5.3 1.2-.2 1.6l-1 .8c-.3.3-.4.7-.2 1.1 1 2.1 2.7 3.8 4.8 4.8.4.2.9.1 1.1-.2l.8-1c.4-.5 1.1-.6 1.6-.2l2.4 2c.5.4.5 1.3.1 1.8-1.2 1.4-3 2.1-4.7 1.5-6-1.8-10.7-6.5-12.5-12.5-.6-1.7.1-3.5 1.5-4.7l.4-.5z"
+            fill="currentColor"
+            opacity="0.9"
+          />
+        </svg>
       </button>
     </>
   )

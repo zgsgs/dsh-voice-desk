@@ -26,6 +26,7 @@
 | BUG-010 | 默认 `english: skip` 把混排里的英文也删了，信息缺失 | P2 | `src/speech.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.4 | #4 |
 | BUG-011 | 纯英文静默、混排英文也用中文音色读 | P2 | `src/tts-queue.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.5 | #5 |
 | BUG-012 | 缺少通话模式与按条朗读：只能全自动朗读或全静音 | P2 | `src/client.tsx` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.6 | #6 |
+| BUG-013 | 语音按钮视觉与 DSH 官方组件不一致；通话模式无就地开关 | P2 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.7 | #7 |
 
 ## 明细
 
