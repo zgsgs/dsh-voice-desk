@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.9] — 2026-11-26
+
+### Changed
+
+- 移除每条助手回复动作栏里的喇叭按钮，动作栏恢复官方原貌（复制 / 分支 / 重新生成）。
+- 朗读时在回复正文中高亮当前句：按音频帧逐句跟随，读完自动清除，跳过/打断立即消失。
+
+### Added
+
+- `src/highlight.ts`：CSS Custom Highlight API 实现，不修改宿主 DOM；空白/大小写不敏感匹配，可跨行内标签拼接 Range，并跳过插件自身浮层。
+
+### 测试
+
+- `src/highlight.test.ts` 10 例（跨节点匹配、重复句取最新、跳过浮层、生命周期）。
+- `npm run build` + `npm test` 全绿：宿主 9 组 + 客户端 72 例；`verify-client.mjs` 两个 slot 注册项在。
+
 ## [0.8.2-desk.8] — 2026-11-26
 
 ### Changed

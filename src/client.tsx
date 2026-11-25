@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { clearSpokenHighlight, highlightSpokenText } from './highlight.ts'
 import {
   createAsrEngine,
   type AsrConfig,
@@ -97,7 +98,7 @@ export function __resetVoiceConfigCache(): void {
   apiBase = BOOTSTRAP_BASE
 }
 
-export const inject = ['slots', 'sessions', 'uiConversation']
+export const inject = ['slots', 'sessions']
 
 export function apply(ctx: any): void {
   // --- audio playback engine lives in the apply closure (object layer) ---
@@ -112,59 +113,6 @@ export function apply(ctx: any): void {
         inject: (): VoicePanelActions => engine,
       },
       VoicePanel,
-    ),
-  )
-
-  /**
-   * Read one assistant message back by id.
-   *
-   * The per-message action slot only carries `messageId`; the text lives in
-   * the chat snapshot node whose final message id matches.
-   */
-  const assistantText = (sessionId: string, messageId: string): string => {
-    try {
-      const binding = ctx.sessions.binding(sessionId)
-      if (!binding) return ''
-      const snapshot = ctx.uiConversation.binding(binding).target('chat').getSnapshot()
-      if (!snapshot || !snapshot.nodes || typeof snapshot.nodes.values !== 'function') return ''
-      for (const node of snapshot.nodes.values()) {
-        const data = (node as any)?.data
-        if (!data || data.finalNode?.messageId !== messageId) continue
-        const blocks: any[] = Array.isArray(data.blocks) ? data.blocks : []
-        const text = blocks
-          .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
-          .map((b) => b.text as string)
-          .join('\n')
-        if (text.trim()) return text
-      }
-    } catch {
-      // A changed snapshot shape must not break the action row: stay silent.
-    }
-    return ''
-  }
-
-  const replay = (sessionId: string, messageId: string): void => {
-    const text = assistantText(sessionId, messageId)
-    if (!text) return
-    engine.skip()
-    void fetch(apiUrl('/speak'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId, text }),
-    }).catch(() => undefined)
-  }
-
-  ctx.slots.inject('conversation.chat.assistant-actions', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.chat.assistant-actions',
-        id: 'voice-replay',
-        order: 20,
-        inject: (sessionId: string) => ({
-          speak: (messageId: string) => replay(sessionId, messageId),
-        }),
-      },
-      ReplayButton,
     ),
   )
 
@@ -313,6 +261,7 @@ function createAudioEngine(): VoicePanelActions {
   const playNext = (): void => {
     const frame = queue.shift()
     if (!frame) {
+      clearSpokenHighlight()
       setState({ playing: false, caption: null })
       return
     }
@@ -323,11 +272,20 @@ function createAudioEngine(): VoicePanelActions {
     audio.src = url
     audio.onended = () => {
       URL.revokeObjectURL(url)
+      clearSpokenHighlight()
       playNext()
     }
     audio.onerror = () => {
       URL.revokeObjectURL(url)
+      clearSpokenHighlight()
       playNext()
+    }
+    // Follow the spoken audio, not the synthesis order: the host may render a
+    // sentence several seconds ahead of playback.
+    try {
+      if (!highlightSpokenText(document.body, frame.text)) clearSpokenHighlight()
+    } catch {
+      // DOM shapes differ between harness versions; never break playback.
     }
     setState({ playing: true, caption: frame.text })
     void audio.play().catch(() => {
@@ -369,6 +327,7 @@ function createAudioEngine(): VoicePanelActions {
   }
 
   const disconnect = (): void => {
+    clearSpokenHighlight()
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
@@ -380,6 +339,7 @@ function createAudioEngine(): VoicePanelActions {
 
   const skip = (): void => {
     queue.length = 0
+    clearSpokenHighlight()
     audio.pause()
     audio.onended = null
     audio.onerror = null
@@ -527,34 +487,6 @@ export interface MicSlotActions {
   subscribeAudio?(fn: (s: AudioState) => void): () => void
 }
 
-interface ReplayProps {
-  messageId: string
-  speak: (messageId: string) => void
-}
-
-/**
- * Per-assistant-message play icon: reads this reply through the host's /speak
- * route. Lives in `conversation.chat.assistant-actions`, between the built-in
- * copy and branch controls.
- */
-export function ReplayButton({ messageId, speak }: ReplayProps): React.ReactElement {
-  return (
-    <button
-      type="button"
-      className="dshv-icon-btn"
-      title="朗读这条回复"
-      aria-label="朗读这条回复"
-      onClick={() => speak(messageId)}
-    >
-      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-        <path d="M19 5a10 10 0 0 1 0 14" />
-      </svg>
-    </button>
-  )
-}
-
 interface MicProps extends MicSlotActions {
   useSession?: <T>(sel: (s: any) => T) => T
   useInput?: <T>(sel: (s: any) => T) => T
@@ -619,6 +551,12 @@ const UI_CSS = `
 .dshv-icon-btn[data-state='error'] { color: var(--dsw-alias-state-error-primary, #f85149) }
 .dshv-icon-btn[data-state='busy'] { color: var(--dsw-alias-label-tertiary, #8b949e) }
 .dshv-icon-btn[data-state='recording'] svg { animation: dshv-mic-pulse 1.2s ease-in-out infinite }
+/* Painted through the CSS Custom Highlight API: the read-along marker mutates
+   no text nodes, so the host's transcript stays untouched. */
+::highlight(dshv-speaking) {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 18%, transparent);
+  color: inherit;
+}
 .dshv-visually-hidden {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
