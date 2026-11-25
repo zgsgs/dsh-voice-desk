@@ -2,6 +2,12 @@
 
 English | [简体中文](./README.zh-CN.md)
 
+> **Desktop fork (secondary development).** This repository is a source copy of
+> [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2, adapted
+> for the DeepSeek Harness desktop shell (`dsh-app://`). The added config keys
+> (`asr.silenceMs`, `asr.stopAfterSend`, `asr.echoReference`) and the
+> duplicate-playback fix are documented in [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md).
+
 Full-duplex voice mode for DeepSeek Harness: streamed ASR → LLM → TTS with barge-in.
 
 ## Status

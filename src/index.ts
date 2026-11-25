@@ -59,6 +59,23 @@ export interface AsrRuntimeConfig {
   /** Apply SenseVoice inverse text normalization (numbers/symbols). */
   useItn: boolean
   autoSend: boolean
+  /**
+   * Trailing-silence window (ms) that closes a segment in tap mode.
+   *
+   * Upstream used a fixed 2s, which fires the moment a speaker pauses for
+   * breath and litters the conversation with half sentences.
+   */
+  silenceMs: number
+  /** Stop the recorder right after the transcript is submitted (tap mode). */
+  stopAfterSend: boolean
+  /**
+   * Run the NLMS echo canceller with the page's TTS playback as reference.
+   *
+   * Off by default: the desktop shell keeps TTS and mic in separate
+   * AudioContexts, and Web Audio refuses cross-context node wiring. With it
+   * off the recorder relies on the browser's `echoCancellation` constraint.
+   */
+  echoReference: boolean
   mode: 'toggle' | 'hold'
   /**
    * Keyboard press-to-talk key (a `KeyboardEvent.key` value, e.g. 'Control').
@@ -89,6 +106,11 @@ export const Config: z<Config> = z.object({
       language: z.string().default('auto'),
       useItn: z.boolean().default(true),
       autoSend: z.boolean().default(false),
+      // Plain min/max (no `.int()`): older bundled schemastery rejects the
+      // integer refinement and the whole host plugin fails to import.
+      silenceMs: z.number().min(500).max(10_000).default(3500),
+      stopAfterSend: z.boolean().default(true),
+      echoReference: z.boolean().default(false),
       mode: z.union([z.const('toggle'), z.const('hold')]).default('toggle'),
       hotkey: z.string().default('Control'),
     })
@@ -114,9 +136,24 @@ export function apply(ctx: Context, config: Config): void {
 
   // --- llm/stream lossless tap: segment and enqueue, never block the model. ---
   const sessionSegmenters = new Map<string, SentenceSegmenter>()
+  /**
+   * Request objects already tapped.
+   *
+   * dsh can route the same `llm/stream` through this listener twice (one
+   * registration per runtime face). Both wrappers then read the identical
+   * chunk stream and enqueue the same sentences, which is exactly the
+   * "assistant reads every sentence twice" symptom. The first wrapper owns
+   * the speech; the second passes through untouched.
+   */
+  const tappedOptions = new WeakSet<GenerateOptions>()
   ctx.on('llm/stream', (options: GenerateOptions, next): AsyncIterable<StreamChunk> => {
     const sessionId = options.sessionId
     if (!config.enabled || sessionId === undefined) return next()
+    // Auxiliary model calls (session title, context compaction, auto-review)
+    // are not the assistant's reply; reading them aloud is pure noise.
+    if (options.purpose !== undefined) return next()
+    if (tappedOptions.has(options)) return next()
+    tappedOptions.add(options)
     return tapStream(sessionId, next(), queue, sessionSegmenters)
   })
 
@@ -260,7 +297,25 @@ export function apply(ctx: Context, config: Config): void {
         const chunks: Buffer[] = []
         req.on('data', (c: Buffer) => chunks.push(c))
         req.on('end', () => {
-          const buf = Buffer.concat(chunks)
+          let buf = Buffer.concat(chunks)
+          // The desktop shell's custom scheme rejects binary request bodies on
+          // some routes, so the client may post `{ pcm: base64 }` instead of
+          // raw little-endian f32 bytes. Both encodings are accepted.
+          // Test doubles and synthetic requests may omit headers entirely.
+          const headers = req.headers ?? {}
+          const contentType = String(headers['content-type'] ?? '')
+          if (contentType.includes('application/json')) {
+            try {
+              const parsed = JSON.parse(buf.toString('utf8') || '{}') as { pcm?: unknown }
+              if (typeof parsed.pcm !== 'string') throw new Error('missing pcm')
+              buf = Buffer.from(parsed.pcm, 'base64')
+            } catch (error) {
+              res.statusCode = 400
+              res.setHeader('content-type', 'application/json')
+              res.end(JSON.stringify({ error: String(error) }))
+              return
+            }
+          }
           res.setHeader('content-type', 'application/json')
           if (buf.length % 4 !== 0 || buf.length === 0) {
             res.statusCode = 400
@@ -268,7 +323,7 @@ export function apply(ctx: Context, config: Config): void {
             return
           }
           const delta = new Float32Array(buf.buffer, buf.byteOffset, buf.length / 4)
-          const session = String(req.headers['x-dsh-session'] ?? '')
+          const session = String(headers['x-dsh-session'] ?? '')
           try {
             let text: string
             if (session !== '') {

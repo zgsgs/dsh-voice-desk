@@ -46,7 +46,22 @@ interface SessionQueue {
   failures: number
   /** Pending retry timer, if the pump is waiting out a backoff. */
   retry: ReturnType<typeof setTimeout> | null
+  /** sentence text -> last enqueue time; suppresses duplicated taps. */
+  recent: Map<string, number>
 }
+
+/**
+ * Window inside which an identical sentence for the same session is treated
+ * as a duplicate of the same reply stream rather than a deliberate repeat.
+ *
+ * dsh's waterfall can wrap one `llm/stream` through the same listener twice
+ * (one registration per runtime face); without this guard every sentence is
+ * synthesized twice. A genuine repeat of an identical full sentence within
+ * five seconds is rare enough to trade away.
+ */
+const DUPLICATE_SENTENCE_WINDOW_MS = 5_000
+/** Entries older than this are pruned from `recent`. */
+const RECENT_TTL_MS = 10_000
 
 export class TtsQueue {
   private readonly tts = new MsEdgeTTS()
@@ -87,9 +102,24 @@ export class TtsQueue {
   enqueue(sessionId: string, text: string): void {
     let q = this.queues.get(sessionId)
     if (!q) {
-      q = { pending: [], busy: false, seq: 0, epoch: 0, failures: 0, retry: null }
+      q = {
+        pending: [],
+        busy: false,
+        seq: 0,
+        epoch: 0,
+        failures: 0,
+        retry: null,
+        recent: new Map<string, number>(),
+      }
       this.queues.set(sessionId, q)
     }
+    const now = Date.now()
+    for (const [key, at] of q.recent) {
+      if (now - at > RECENT_TTL_MS) q.recent.delete(key)
+    }
+    const previous = q.recent.get(text)
+    if (previous !== undefined && now - previous < DUPLICATE_SENTENCE_WINDOW_MS) return
+    q.recent.set(text, now)
     q.pending.push({ text, epoch: q.epoch })
     void this.pump(sessionId, q)
   }

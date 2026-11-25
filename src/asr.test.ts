@@ -42,13 +42,19 @@ function installFakeAudio(): { tick(amplitude: number): void } {
   }
 }
 
+/** Number of f32 samples carried by a JSON+base64 ASR upload. */
+function postedSamples(init: { body: string }): number {
+  const parsed = JSON.parse(init.body) as { pcm: string }
+  return atob(parsed.pcm).length / 4
+}
+
 /** Capture the PCM the engine POSTs to the host, and answer with a transcript. */
 function installFetchCapture(
   reply: string | ((call: number) => string) = '识别结果',
 ): { bytes: number }[] {
   const calls: { bytes: number }[] = []
-  vi.stubGlobal('fetch', async (_url: string, init: { body: ArrayBuffer }) => {
-    calls.push({ bytes: init.body.byteLength })
+  vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+    calls.push({ bytes: postedSamples(init) })
     const text = typeof reply === 'function' ? reply(calls.length) : reply
     return { ok: true, status: 200, json: async () => ({ text }) }
   })
@@ -239,8 +245,8 @@ describe('interim transcripts', () => {
     // describes a capture the UI has already moved past.
     let unblock: (() => void) | null = null
     const bodies: number[] = []
-    vi.stubGlobal('fetch', async (_url: string, init: { body: ArrayBuffer }) => {
-      bodies.push(init.body.byteLength)
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+      bodies.push(postedSamples(init))
       const first = bodies.length === 1
       if (first) await new Promise<void>((r) => { unblock = r })
       return {
@@ -284,7 +290,7 @@ describe('queued final segments', () => {
   it('transcribes a segment that finishes while the previous POST is in flight', async () => {
     let releaseFirst: (() => void) | null = null
     let calls = 0
-    vi.stubGlobal('fetch', async (_url: string, _init: { body: ArrayBuffer }) => {
+    vi.stubGlobal('fetch', async (_url: string, _init: { body: string }) => {
       const n = ++calls
       if (n === 1) await new Promise<void>((r) => { releaseFirst = r })
       return { ok: true, status: 200, json: async () => ({ text: `第${n}段` }) }
@@ -294,16 +300,16 @@ describe('queued final segments', () => {
     engine.onSegment((t) => seen.push(t))
 
     await engine.start()
-    // Segment 1: 2.24s of speech + >2s trailing silence flushes it.
+    // Segment 1: 2.24s of speech + >3.5s trailing silence flushes it.
     for (let i = 0; i < 35; i++) audio.tick(0.25)
-    for (let i = 0; i < 40; i++) audio.tick(0)
+    for (let i = 0; i < 60; i++) audio.tick(0)
     await settle()
     expect(calls).toBe(1) // first request is held open
 
     // Segment 2 finalizes while segment 1 is still in flight: it must queue,
     // not vanish.
     for (let i = 0; i < 35; i++) audio.tick(0.25)
-    for (let i = 0; i < 40; i++) audio.tick(0)
+    for (let i = 0; i < 60; i++) audio.tick(0)
     await settle()
     expect(calls).toBe(1)
 
@@ -351,8 +357,8 @@ describe('incremental interim transcripts', () => {
   it('sends only the delta since the previous pass, with a session header', async () => {
     // Track headers + body byte lengths for each interim POST.
     const calls: { bytes: number; session?: string }[] = []
-    vi.stubGlobal('fetch', async (_url: string, init: { body: ArrayBuffer; headers: Record<string, string> }) => {
-      calls.push({ bytes: init.body.byteLength, session: init.headers['x-dsh-session'] })
+    vi.stubGlobal('fetch', async (_url: string, init: { body: string; headers: Record<string, string> }) => {
+      calls.push({ bytes: postedSamples(init), session: init.headers['x-dsh-session'] })
       return { ok: true, status: 200, json: async () => ({ text: '你好' }) }
     })
     const engine = createAsrEngine(cfg, '/dsh-voice-api')

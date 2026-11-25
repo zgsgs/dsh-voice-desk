@@ -12,6 +12,10 @@ export interface AsrConfig {
   mode: 'toggle' | 'hold'
   /** Auto-submit the draft after a transcript lands. */
   autoSend: boolean
+  /** Trailing-silence window (ms) before a tap-mode segment is flushed. */
+  silenceMs?: number
+  /** Run the NLMS echo canceller against the page's TTS playback. */
+  echoReference?: boolean
 }
 
 export interface AsrEngine {
@@ -46,7 +50,8 @@ const SAMPLE_RATE = 16000
 const ENERGY_THRESHOLD = 0.015
 /** RMS that maps to a full-height waveform bar (speech peaks ~0.2-0.3). */
 const LEVEL_CEILING = 0.25
-const SILENCE_TIMEOUT_MS = 2000
+/** Fallback trailing-silence window when the host config omits `silenceMs`. */
+const DEFAULT_SILENCE_TIMEOUT_MS = 3500
 const MAX_SEGMENT_MS = 30000
 const PRE_PAD_MS = 250
 const POST_PAD_MS = 350
@@ -80,6 +85,24 @@ export interface EchoReference {
  */
 export type EchoReferenceProvider = () => EchoReference | null | undefined
 
+/**
+ * Encode an f32 PCM view as base64.
+ *
+ * The desktop shell's request body handling is unreliable for raw binary on
+ * custom-scheme routes, so the engine ships JSON instead. The view is read
+ * through its own byteOffset/byteLength, so subarray deltas encode exactly
+ * the bytes intended rather than the whole underlying capture.
+ */
+function pcmToBase64(samples: Float32Array): string {
+  const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)
+  let binary = ''
+  const chunk = 8192
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
 export function createAsrEngine(
   config: AsrConfig,
   basePath: string,
@@ -91,9 +114,14 @@ export function createAsrEngine(
   const speechStartListeners = new Set<() => void>()
   const levelListeners = new Set<(level: number) => void>()
   const partialListeners = new Set<(text: string) => void>()
-  // SenseVoice runs host-side (sherpa-onnx); the browser just POSTs raw
-  // f32 PCM and reads the transcript back.
-  const asrUrl = `${location.origin}${basePath.replace(/\/+$/, '')}/asr`
+  // SenseVoice runs host-side (sherpa-onnx); the browser just POSTs f32 PCM
+  // and reads the transcript back. `location.origin` is "null" under the
+  // desktop shell's custom scheme, so build the URL from protocol + host.
+  const asrUrl = `${location.protocol}//${location.host}${basePath.replace(/\/+$/, '')}/asr`
+  const silenceTimeoutMs = Math.max(
+    500,
+    Number(config.silenceMs) || DEFAULT_SILENCE_TIMEOUT_MS,
+  )
   /**
    * Final segments waiting for the recognizer, in capture order.
    *
@@ -219,12 +247,12 @@ export function createAsrEngine(
       const res = await fetch(asrUrl, {
         method: 'POST',
         headers: {
-          'content-type': 'application/octet-stream',
+          'content-type': 'application/json',
           'x-dsh-session': partialSessionId,
         },
-        // .slice() copies so the body is exactly the delta: subarray() is a
-        // view whose .buffer still spans the whole capture.
-        body: delta.slice().buffer as ArrayBuffer,
+        // `pcmToBase64` reads the view's own offset/length, so the delta
+        // travels alone rather than the whole capture's buffer.
+        body: JSON.stringify({ pcm: pcmToBase64(delta) }),
         signal: ctrl.signal,
       })
       if (!res.ok) return
@@ -258,15 +286,12 @@ export function createAsrEngine(
         const epoch = finalEpoch
         setState('transcribing')
         try {
-          // Send the exact f32 buffer (little-endian) as binary; SenseVoice on
-          // the host decodes it and returns { text }.
-          // Copy out the exact view: Float32Array#buffer may be a pooled or
-          // shared buffer, which fetch's BodyInit does not accept.
-          const body = audio.slice().buffer as ArrayBuffer
+          // The desktop shell rejects raw binary bodies on some routes, so
+          // ship JSON + base64; the host decodes either encoding.
           const res = await fetch(asrUrl, {
             method: 'POST',
-            headers: { 'content-type': 'application/octet-stream' },
-            body,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ pcm: pcmToBase64(audio) }),
           })
           if (!res.ok) throw new Error(`asr http ${res.status}`)
           const out = (await res.json()) as { text?: string }
@@ -373,7 +398,7 @@ export function createAsrEngine(
       segmentMs += durationMs
       silenceMs += durationMs
       segment.push(data)
-      if (silenceMs > SILENCE_TIMEOUT_MS) flushWithPad()
+      if (silenceMs > silenceTimeoutMs) flushWithPad()
     } else {
       prePad.push(data)
       const keepMs = PRE_PAD_MS
@@ -392,9 +417,12 @@ export function createAsrEngine(
 
   const startRecorder = async (): Promise<void> => {
     if (active) return
-    // When no explicit echo reference is available, keep the browser's own
-    // AEC (getUserMedia constraint) as the safety net.
-    const echoRef = getEchoReference?.()?.node ?? null
+    // The desktop shell keeps the TTS element in a different AudioContext
+    // from the recorder, and Web Audio forbids cross-context wiring — so the
+    // NLMS reference path is opt-in (`asr.echoReference`) and defaults off,
+    // leaving the browser's own AEC constraint as the safety net.
+    const echoRef =
+      config.echoReference === true ? (getEchoReference?.()?.node ?? null) : null
     stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,

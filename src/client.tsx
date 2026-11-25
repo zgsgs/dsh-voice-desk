@@ -185,13 +185,45 @@ function ensureAudioCtx(): AudioContext {
   return sharedAudioCtx
 }
 
+/**
+ * Frames already claimed for playback, keyed by `sessionId + text`.
+ *
+ * The host de-duplicates duplicate taps on its side; this is the last line of
+ * defence if a second module instance or SSE connection slips through. A
+ * deliberate repeat of an identical sentence inside the window is rare, and
+ * the cost of dropping it is far lower than reading the whole reply twice.
+ */
+const claimedFrames = new Map<string, number>()
+const CLAIM_DUPLICATE_WINDOW_MS = 4_000
+const CLAIM_TTL_MS = 30_000
+
+function claimFrame(frame: VoiceFrame): boolean {
+  if (!frame || frame.end === true) return true
+  const key = `${frame.sessionId}|${frame.text}`
+  const now = Date.now()
+  for (const [oldKey, at] of claimedFrames) {
+    if (now - at > CLAIM_TTL_MS) claimedFrames.delete(oldKey)
+  }
+  const previous = claimedFrames.get(key)
+  if (previous !== undefined && now - previous < CLAIM_DUPLICATE_WINDOW_MS) return false
+  claimedFrames.set(key, now)
+  return true
+}
+
+/** One engine per page: both slots receive the same instance from apply(). */
+let sharedEngine: VoicePanelActions | null = null
+
 function createAudioEngine(): VoicePanelActions {
+  if (sharedEngine !== null) return sharedEngine
   const listeners = new Set<(s: AudioState) => void>()
   let state: AudioState = { connected: false, playing: false, caption: null }
   const queue: VoiceFrame[] = []
   const audio = audioElement
   let source: EventSource | null = null
   let connecting = false
+  /** Current frame's session, used to cancel host-side synthesis on skip. */
+  let activeSessionId: string | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   const notify = (): void => {
     for (const fn of listeners) fn(state)
@@ -229,6 +261,10 @@ function createAudioEngine(): VoicePanelActions {
 
   const connect = (): void => {
     if (source !== null || connecting) return
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
     connecting = true
     // Resolve the host's basePath before opening the stream: a custom base
     // must not leave the page listening on the default path forever.
@@ -240,6 +276,8 @@ function createAudioEngine(): VoicePanelActions {
         source.onerror = () => setState({ connected: false })
         source.addEventListener('audio', (e: MessageEvent<string>) => {
           const frame = JSON.parse(e.data) as VoiceFrame
+          if (!claimFrame(frame)) return
+          if (frame.sessionId) activeSessionId = frame.sessionId
           queue.push(frame)
           if (audio.paused) playNext()
         })
@@ -255,6 +293,10 @@ function createAudioEngine(): VoicePanelActions {
   }
 
   const disconnect = (): void => {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
     source?.close()
     source = null
     setState({ connected: false, playing: false, caption: null })
@@ -266,6 +308,23 @@ function createAudioEngine(): VoicePanelActions {
     audio.onended = null
     audio.onerror = null
     setState({ playing: false, caption: null })
+    // Drop sentences the host has queued but not synthesized yet, then reopen
+    // the SSE stream so old audio cannot keep trailing in after the barge-in.
+    if (activeSessionId !== null) {
+      void fetch(apiUrl('/cancel'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSessionId }),
+      }).catch(() => undefined)
+    }
+    source?.close()
+    source = null
+    setState({ connected: false })
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer)
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      connect()
+    }, 1200)
   }
 
   const subscribe = (fn: (s: AudioState) => void): (() => void) => {
@@ -276,7 +335,8 @@ function createAudioEngine(): VoicePanelActions {
     }
   }
 
-  return { connect, disconnect, skip, subscribe }
+  sharedEngine = { connect, disconnect, skip, subscribe }
+  return sharedEngine
 }
 
 export function VoicePanel(props: VoicePanelActions): React.ReactElement {
@@ -793,12 +853,14 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     runningRef.current = running === true
   }, [running])
 
-  // load ASR config from the host once
+  // load ASR config from the host once (retry while the host is still booting)
   useEffect(() => {
     let cancelled = false
-    loadConfig()
+    const boot = (attempt: number): void => {
+      loadConfig()
       .then((c) => {
         if (cancelled) return
+        setError(null)
         configRef.current = c.asr
         const hk = c.asr.hotkey ?? ''
         hotkeyRef.current = hk
@@ -841,14 +903,30 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
               } catch {
                 // ignore
               }
+              // Close the mic right after sending: leaving it open keeps
+              // capturing the pause after the sentence into a second message.
+              if (c.asr.stopAfterSend) void engine.stop().catch(() => undefined)
             }, 60)
           }
         })
         engineRef.current = engine
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e))
+        if (cancelled) return
+        // Surface the failure immediately, then keep retrying quietly: the
+        // host frequently has not mounted its routes yet during app startup,
+        // and a single failed /config used to leave the mic dead for good.
+        if (attempt === 0) setError(String(e))
+        if (attempt < 10) {
+          setTimeout(() => {
+            if (!cancelled) boot(attempt + 1)
+          }, 1000)
+          return
+        }
+        setError(String(e))
       })
+    }
+    boot(0)
     return () => {
       cancelled = true
       void engineRef.current?.stop()

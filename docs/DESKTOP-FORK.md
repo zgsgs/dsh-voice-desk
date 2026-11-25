@@ -1,0 +1,76 @@
+# 桌面版分支说明（dsh desktop fork）
+
+本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻分支，保留上游的 MIT 许可证与历史，用于 DSH 桌面版（`dsh-app://`）的二次开发。
+
+## 与上游的差异
+
+上游默认按「浏览器 + `dsh web`」环境设计，桌面版有三类硬约束：自定义协议下的请求体、TTS 与麦克风各自的 `AudioContext`、以及宿主插件会重启。下面这些改动都是为这三点服务的。
+
+| # | 位置 | 改动 | 原因 |
+| --- | --- | --- | --- |
+| 1 | `src/asr.ts` | `/asr` 改发 JSON + base64 PCM，URL 用 `location.protocol//host` 拼接 | 桌面自定义协议对二进制请求体和 `location.origin` 都不可靠 |
+| 2 | `src/index.ts` | `/asr` 同时接受 JSON 与原始 PCM | 保持与上游/网页端兼容 |
+| 3 | `src/asr.ts` + `src/index.ts` | 静音判停可配置：`asr.silenceMs`（500–10000，默认 3500） | 上游固定 2s，换气就被切成半句 |
+| 4 | `src/client.tsx` | `asr.stopAfterSend`（默认 true）：提交后立刻停麦 | 否则停顿后的尾音会被识别成第二条消息排队 |
+| 5 | `src/index.ts` | 配置用 `z.number().min().max()`，不用 `.int()` | 插件宿主内置的旧版 schemastery 不支持整数细化，会让整个宿主插件导入失败 |
+| 6 | `src/asr.ts` + `src/index.ts` | 回声参考改为 `asr.echoReference`（默认 false） | 桌面端 TTS 与麦克风不在同一个 AudioContext，跨上下文接线会报错；默认退回浏览器 AEC |
+| 7 | `src/client.tsx` | `/config` 加载失败重试 10 次、每次 1s | 宿主重启时路由还没挂好，原来一次失败麦克风就永久不可用 |
+| 8 | `src/client.tsx` | 播放引擎单实例 + 按 `sessionId + 文本`（4s 窗口）去重 | 同一句被两个 SSE / 两个模块实例重复播放 |
+| 9 | `src/client.tsx` | `skip()` 硬停：暂停、清队列、调 `/cancel`、断开 SSE 1.2s 后重连 | 打断后不让旧回复继续读出来 |
+| 10 | `src/index.ts` + `src/tts-queue.ts` | `llm/stream` 用 `WeakSet` 只接管一次；队列按 `sessionId + 文本`（5s 窗口）丢弃重复入队 | **真正的“每句念两遍”根因**：同一模型流被宿主包了两层，两次都进了 TTS |
+| 11 | `src/index.ts` | `options.purpose !== undefined` 的请求不朗读 | 标题、上下文压缩、auto-review 是辅助调用，不该念出来 |
+
+## 配置
+
+`~/.dsh/profiles/desktop/cordis.patch.yml`：
+
+```yaml
+- id: voice
+  config:
+    basePath: /dsh-voice-api
+    enabled: true
+    voice: zh-CN-XiaoxiaoNeural
+    asr:
+      modelHost: https://hf-mirror.com
+      autoSend: true
+      silenceMs: 3500
+      stopAfterSend: true
+      echoReference: false
+      mode: toggle
+      hotkey: Control
+```
+
+## 安装到本机 profile
+
+```sh
+cd ~/.dsh/profiles/desktop
+npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/....
+```
+
+插件 `package.json` 的 `dsh.bundle` 会让 DSH 在启动时加载 `lib/`；改完源码后先 `npm run build` 再重启 Harness。
+
+首次使用可复用内置语音输入已下载的 SenseVoice 模型：
+
+```sh
+node scripts/link-builtin-model.mjs
+```
+
+## 验证
+
+```sh
+npm install
+npm run build
+npm test          # 宿主集成 + 分句 + 重试/打断 + 客户端组件测试
+```
+
+桌面端的语音链路（点麦克风 → 识别 → 提交 → 朗读）需要在 Harness 里人工过一遍：外放时确认助手朗读只念一遍、开口能打断、说完 3.5s 自动提交后麦克风自动停止。
+
+## 同步上游
+
+```sh
+git remote add upstream https://github.com/haoku123/dsh-voice.git
+git fetch upstream
+git rebase upstream/main   # 或按需 cherry-pick
+```
+
+改动集中在 `src/{index,client,asr,tts-queue}.ts(x)`，上游若重构了这几处，按上表的意图重新落一遍即可。
