@@ -23,6 +23,8 @@
 | 13 | `src/index.ts` | `speech.mode=summary`：整轮生成结束后摘要再入 TTS 队列；`stream` 保留逐句低延迟 | 长回复逐字念，寒暄与铺垫盖过结论 |
 | 14 | `src/speech.ts` | 移除裸域名/邮箱/本地路径；`speech.english` 默认 auto：混排双语朗读、纯英文静默 | 中文音色硬读英文会串音，长链接逐字符念没有信息量 |
 | 15 | `src/tts-queue.ts` | 按语言分音色：中英文实例各一条连接，混排按片段路由；短英文片段（<4 字母）不切换 | 单音色读另一语言会串音；`setMetadata` 换音色会重连 |
+| 16 | `src/index.ts` / `src/client.tsx` | 新增 `reply.mode`（auto/manual）与 `POST /speak`；每条助手回复注册喇叭图标（`conversation.chat.assistant-actions`） | 用户要能按需朗读单条回复，而不是只能全自动或全静音 |
+| 17 | `src/client.tsx` | 新增 `asr.callMode` 通话循环：播放结束/回合结束 → 自动重开麦克风，手动停止即退出 | 免手持连续对话 |
 
 ## 配置
 
@@ -42,6 +44,9 @@
       echoReference: false
       mode: toggle
       hotkey: Control
+      callMode: false
+    reply:
+      mode: auto
     speech:
       clean: true
       mode: summary

@@ -96,6 +96,13 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
 
 隐私边界：语音识别全部在本机 host 完成，音频不会上传到第三方；朗读使用微软 Edge TTS 在线合成（文本会发送到微软服务）。
 
+## 输入与回复模式
+
+- **输入·按住说话**：长按麦克风按钮或发送键说话，松开发送；上滑取消（默认）。
+- **输入·通话模式**：`asr.callMode: true` 后点一下麦克风开始，回答播完自动重新聆听；再点一次退出循环。
+- **回复·自动朗读**：`reply.mode: auto`（默认），语音或文字提问的每条回复都会朗读。
+- **回复·被动朗读**：`reply.mode: manual`，宿主不自动出声；每条助手回复底部的动作栏多一个喇叭图标，点它朗读那条回复。
+
 ## 配置
 
 在 dsh 的 bundle patch 中配置：
@@ -109,6 +116,10 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
     voice: zh-CN-XiaoxiaoNeural
     voiceEn: en-US-AriaNeural            # Edge TTS 音色
     cacheDir: ~/.cache/dsh-voice/models    # 模型磁盘缓存目录
+    reply:
+      mode: auto                           # auto=每条回复自动朗读；manual=只点每条回复的播放图标
+
+    # 输入两种模式：按住说话（长按麦克风/发送键）与通话模式（asr.callMode）
     speech:
       clean: true                          # 朗读前清洗 Markdown；表格转成「最高/最低」口语描述
       mode: summary                        # summary：整段生成后摘要再读；stream：边生成边读（低延迟）
@@ -122,6 +133,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       language: auto                       # auto | zh | en | ja | ko | yue
       useItn: true                         # 数字/符号规范化
       autoSend: false                      # 点按模式下识别完是否自动提交
+      callMode: false                      # 通话模式：回答播完后自动重开麦克风
       mode: toggle                         # toggle | hold
       hotkey: Control                      # 键盘长按说话键；'' 表示禁用
 ```
@@ -134,8 +146,9 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
 | --- | --- |
 | `GET /dsh-voice-api/stream` | SSE；`event: audio`，帧格式 `{sessionId, seq, text, audio(base64 MP3)}` |
 | `POST /dsh-voice-api/asr` | 请求体为原始 little-endian f32 PCM；返回 `{text}`。带 `x-dsh-session` 时为增量预览 |
+| `POST /dsh-voice-api/speak` | `{sessionId, text}`，按需朗读一条回复（manual 模式与每条消息的播放图标走这里） |
 | `POST /dsh-voice-api/cancel` | `{sessionId}`，清空该会话排队中与合成中的语音（epoch +1） |
-| `GET /dsh-voice-api/config` | 返回前端所需的运行时配置 `{asr, basePath}`；该路径固定，自定义 `basePath` 时客户端仍能靠它发现真实前缀 |
+| `GET /dsh-voice-api/config` | 返回前端所需的运行时配置 `{asr, reply, basePath}`；该路径固定，自定义 `basePath` 时客户端仍能靠它发现真实前缀 |
 | `GET /dsh-voice-api/hf/*` | HuggingFace 模型缓存代理（落盘到 `cacheDir`，支持 Range / 续传） |
 | `GET /dsh-voice-api/*` | 连通性探测：`{ok, name, enabled}` |
 

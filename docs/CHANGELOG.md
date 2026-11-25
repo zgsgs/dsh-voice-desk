@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.6] — 2026-11-26
+
+### Added
+
+- `reply.mode`：`auto`（默认，每条回复自动朗读）/ `manual`（宿主静音，按条点播）。
+- 每条助手回复底部的喇叭图标（`conversation.chat.assistant-actions`）：按 messageId 从 chat snapshot 取原文，经 `/speak` 清洗后朗读。
+- `asr.callMode` 通话模式：回答播完或回合结束自动重开麦克风；手动停止麦克风即退出循环。
+- `POST /speak`：`{sessionId, text}` 按需朗读，复用清洗与中英分音色队列。
+- `test/reply-modes.test.mjs`：manual 模式 0 帧、`/speak` 清洗后出声、默认值校验。
+
+### 文档
+
+- README 增补「输入与回复模式」与 `/speak` 路由；DESKTOP-FORK 记录第 16/17 项差异。
+
 ## [0.8.2-desk.5] — 2026-11-26
 
 ### Added

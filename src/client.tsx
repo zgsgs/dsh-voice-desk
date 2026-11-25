@@ -40,7 +40,11 @@ interface HostConfig {
   asr: AsrConfig & {
     /** Keyboard press-to-talk key (KeyboardEvent.key); '' disables it. */
     hotkey?: string
+    /** Hands-free loop: reopen the mic after a reply finishes playing. */
+    callMode?: boolean
   }
+  /** auto: every reply is spoken; manual: only the per-message play icon. */
+  reply?: { mode: 'auto' | 'manual' }
   basePath: string
 }
 
@@ -93,7 +97,7 @@ export function __resetVoiceConfigCache(): void {
   apiBase = BOOTSTRAP_BASE
 }
 
-export const inject = ['slots', 'sessions']
+export const inject = ['slots', 'sessions', 'uiConversation']
 
 export function apply(ctx: any): void {
   // --- audio playback engine lives in the apply closure (object layer) ---
@@ -108,6 +112,59 @@ export function apply(ctx: any): void {
         inject: (): VoicePanelActions => engine,
       },
       VoicePanel,
+    ),
+  )
+
+  /**
+   * Read one assistant message back by id.
+   *
+   * The per-message action slot only carries `messageId`; the text lives in
+   * the chat snapshot node whose final message id matches.
+   */
+  const assistantText = (sessionId: string, messageId: string): string => {
+    try {
+      const binding = ctx.sessions.binding(sessionId)
+      if (!binding) return ''
+      const snapshot = ctx.uiConversation.binding(binding).target('chat').getSnapshot()
+      if (!snapshot || !snapshot.nodes || typeof snapshot.nodes.values !== 'function') return ''
+      for (const node of snapshot.nodes.values()) {
+        const data = (node as any)?.data
+        if (!data || data.finalNode?.messageId !== messageId) continue
+        const blocks: any[] = Array.isArray(data.blocks) ? data.blocks : []
+        const text = blocks
+          .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+          .map((b) => b.text as string)
+          .join('\n')
+        if (text.trim()) return text
+      }
+    } catch {
+      // A changed snapshot shape must not break the action row: stay silent.
+    }
+    return ''
+  }
+
+  const replay = (sessionId: string, messageId: string): void => {
+    const text = assistantText(sessionId, messageId)
+    if (!text) return
+    engine.skip()
+    void fetch(apiUrl('/speak'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, text }),
+    }).catch(() => undefined)
+  }
+
+  ctx.slots.inject('conversation.chat.assistant-actions', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.assistant-actions',
+        id: 'voice-replay',
+        order: 20,
+        inject: (sessionId: string) => ({
+          speak: (messageId: string) => replay(sessionId, messageId),
+        }),
+      },
+      ReplayButton,
     ),
   )
 
@@ -142,6 +199,7 @@ export function apply(ctx: any): void {
                 // turn cancel failure surfaces via promptError, not here
               })
           },
+          subscribeAudio: (fn) => engine.subscribe(fn),
         }),
       },
       MicButton,
@@ -447,6 +505,37 @@ export interface MicSlotActions {
   skipPlayback(): void
   /** Stop the running turn (the stop-button cancel route). */
   cancelTurn(): void
+  /** Observe playback; the call loop restarts the mic when it goes quiet. */
+  subscribeAudio?(fn: (s: AudioState) => void): () => void
+}
+
+interface ReplayProps {
+  messageId: string
+  speak: (messageId: string) => void
+}
+
+/**
+ * Per-assistant-message play icon: reads this reply through the host's /speak
+ * route. Lives in `conversation.chat.assistant-actions`, between the built-in
+ * copy and branch controls.
+ */
+export function ReplayButton({ messageId, speak }: ReplayProps): React.ReactElement {
+  return (
+    <button
+      type="button"
+      className="dshv-replay"
+      title="朗读这条回复"
+      aria-label="朗读这条回复"
+      onClick={() => speak(messageId)}
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"
+          fill="currentColor"
+        />
+      </svg>
+    </button>
+  )
 }
 
 interface MicProps extends MicSlotActions {
@@ -486,6 +575,12 @@ const UI_CSS = `
 }
 .dshv-skip:hover { background: rgba(255, 255, 255, 0.26) !important }
 .dshv-mic:hover { background: rgba(139, 148, 158, 0.14) !important }
+.dshv-replay {
+  width: 28px; height: 28px; border: none; border-radius: 6px;
+  background: transparent; color: #8b949e; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; padding: 6px;
+}
+.dshv-replay:hover { background: rgba(139, 148, 158, 0.14); color: #c9d1d9 }
 .dshv-mic { touch-action: none }
 @keyframes dshv-ptt-in { from { opacity: 0; transform: translateY(10px) scale(0.96) } to { opacity: 1; transform: none } }
 .dshv-ptt-backdrop {
@@ -801,7 +896,7 @@ function EqualizerBars({ color, height = 12 }: { color: string; height?: number 
   )
 }
 
-export function MicButton({ useSession, useInput, inputActions, skipPlayback, cancelTurn }: MicProps): React.ReactElement {
+export function MicButton({ useSession, useInput, inputActions, skipPlayback, cancelTurn, subscribeAudio }: MicProps): React.ReactElement {
   const [asrState, setAsrState] = useState<AsrState>('idle')
   const [error, setError] = useState<string | null>(null)
   const engineRef = useRef<AsrEngine | null>(null)
@@ -818,6 +913,11 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   const [partial, setPartial] = useState('')
   /** Released, still waiting on the authoritative transcript from the host. */
   const [pending, setPending] = useState(false)
+  /** Call mode: keep listening again after every spoken reply. */
+  const [playing, setPlaying] = useState(false)
+  const callActiveRef = useRef(false)
+  const playingRef = useRef(false)
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [holdSource, setHoldSource] = useState<HoldSource>('pointer')
   const holdSourceRef = useRef<HoldSource | null>(null)
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -853,6 +953,57 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     runningRef.current = running === true
   }, [running])
 
+  useEffect(() => {
+    if (typeof subscribeAudio !== 'function') return
+    const stop = subscribeAudio(s => {
+      playingRef.current = s.playing
+      setPlaying(s.playing)
+    })
+    return stop
+  }, [subscribeAudio])
+
+  /**
+   * Call mode restart: reopen the mic once the assistant is done (audio
+   * finished, or a turn that produced no audio). Only a loop the user started
+   * restarts itself — an explicit stop clears `callActiveRef`.
+   */
+  const maybeRestartCall = (): void => {
+    if (!callActiveRef.current) return
+    if (configRef.current?.callMode !== true) return
+    if (playingRef.current || holdingRef.current) return
+    if (engineRef.current === null || engineRef.current.state !== 'idle') return
+    if (restartTimerRef.current !== null) clearTimeout(restartTimerRef.current)
+    restartTimerRef.current = setTimeout(() => {
+      restartTimerRef.current = null
+      const engine = engineRef.current
+      if (!callActiveRef.current || engine === null || engine.state !== 'idle') return
+      if (playingRef.current || holdingRef.current) return
+      void engine.start().catch((e: unknown) => {
+        setError(micErrorMessage(e))
+        callActiveRef.current = false
+      })
+    }, 250)
+  }
+
+  useEffect(() => {
+    // Playback just stopped: the assistant finished talking, listen again.
+    if (!playing) maybeRestartCall()
+  }, [playing])
+
+  useEffect(() => {
+    // No-audio turns (manual reply mode, failed synthesis): the turn ending is
+    // the only signal that the reply is over.
+    if (running !== true) maybeRestartCall()
+  }, [running])
+
+  useEffect(() => () => {
+    callActiveRef.current = false
+    if (restartTimerRef.current !== null) {
+      clearTimeout(restartTimerRef.current)
+      restartTimerRef.current = null
+    }
+  }, [])
+
   // load ASR config from the host once (retry while the host is still booting)
   useEffect(() => {
     let cancelled = false
@@ -861,7 +1012,11 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       .then((c) => {
         if (cancelled) return
         setError(null)
-        configRef.current = c.asr
+        configRef.current = {
+          ...c.asr,
+          mode: c.asr.mode ?? 'toggle',
+          callMode: c.asr.callMode === true,
+        }
         const hk = c.asr.hotkey ?? ''
         hotkeyRef.current = hk
         setHotkey(hk)
@@ -952,8 +1107,10 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     setError(null)
     try {
       if (engine.state === 'idle') {
+        callActiveRef.current = configRef.current?.callMode === true
         await engine.start()
       } else {
+        callActiveRef.current = false
         await engine.stop()
       }
     } catch (e) {

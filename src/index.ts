@@ -94,6 +94,7 @@ export interface Config {
   enabled: boolean
   cacheDir: string
   asr: AsrRuntimeConfig
+  reply: { mode: 'auto' | 'manual' }
   speech: Required<SpeechOptions>
 }
 
@@ -117,8 +118,17 @@ export const Config: z<Config> = z.object({
       silenceMs: z.number().min(500).max(10_000).default(3500),
       stopAfterSend: z.boolean().default(true),
       echoReference: z.boolean().default(false),
+      // Hands-free loop: after the reply finishes playing, reopen the mic.
+      callMode: z.boolean().default(false),
       mode: z.union([z.const('toggle'), z.const('hold')]).default('toggle'),
       hotkey: z.string().default('Control'),
+    })
+    .default({}),
+  reply: z
+    .object({
+      // auto: speak every assistant reply; manual: only when the user clicks
+      // the per-message play icon.
+      mode: z.union([z.const('auto'), z.const('manual')]).default('auto'),
     })
     .default({}),
   speech: z
@@ -183,6 +193,9 @@ export function apply(ctx: Context, config: Config): void {
     if (forwardedVia(options) !== undefined) return next()
     if (tappedOptions.has(options)) return next()
     tappedOptions.add(options)
+    // Manual reply mode: the host stays silent; the client replays a chosen
+    // message through /speak instead.
+    if ((config.reply?.mode ?? 'auto') === 'manual') return next()
     return tapStream(sessionId, next(), queue, sessionSegmenters, speech)
   })
 
@@ -211,6 +224,50 @@ export function apply(ctx: Context, config: Config): void {
         }
         req.on('close', cleanup)
         res.on('close', cleanup)
+      },
+    }),
+  )
+
+  // Replay one assistant message on demand (manual reply mode / per-message
+  // play icon). The text arrives from the client, is cleaned with the same
+  // speech rules as auto playback, then goes through the session queue.
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: `${base}/speak`,
+      handler: (req, res) => {
+        let body = ''
+        req.on('data', (c) => {
+          body += c
+        })
+        req.on('end', () => {
+          let sessionId = ''
+          let text = ''
+          try {
+            const parsed = JSON.parse(body || '{}') as { sessionId?: unknown; text?: unknown }
+            if (typeof parsed.sessionId === 'string') sessionId = parsed.sessionId
+            if (typeof parsed.text === 'string') text = parsed.text
+          } catch {
+            // malformed body: answer 400 below
+          }
+          if (sessionId === '' || text === '') {
+            res.statusCode = 400
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ error: 'sessionId and text are required' }))
+            return
+          }
+          const speechText = speechForReply(text.slice(0, 20_000), {...speech, mode: 'stream'})
+          if (speechText) {
+            const { sentences, tail } = splitSentences(speechText)
+            for (const piece of [...sentences, tail]) {
+              const t = piece.trim()
+              if (t) queue.enqueue(sessionId, t)
+            }
+          }
+          res.statusCode = 200
+          res.setHeader('content-type', 'application/json')
+          res.end(JSON.stringify({ ok: true }))
+        })
       },
     }),
   )
@@ -244,7 +301,7 @@ export function apply(ctx: Context, config: Config): void {
     res.statusCode = 200
     res.setHeader('content-type', 'application/json')
     // Always report the normalized base so the client can build its URLs.
-    res.end(JSON.stringify({ asr: config.asr, basePath: base }))
+    res.end(JSON.stringify({ asr: config.asr, reply: config.reply ?? { mode: 'auto' }, basePath: base }))
   }
   // Serve /config on the configured base AND on the fixed bootstrap path,
   // so a client that does not know a custom basePath can still discover it.
