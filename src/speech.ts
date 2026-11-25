@@ -25,12 +25,16 @@ export interface SpeechOptions {
   maxSentences?: number
   /** Replies at or below this length are spoken verbatim (after cleaning). */
   summarizeThreshold?: number
+  /** English sentences: `skip` drops them (Chinese TTS mangles English),
+   *  `read` keeps the original behaviour. */
+  english?: 'skip' | 'read'
 }
 
 const DEFAULTS = {
   maxChars: 180,
   maxSentences: 3,
   summarizeThreshold: 80,
+  english: 'skip' as const,
 }
 
 const EMOJI_WORDS: Array<[RegExp, string]> = [
@@ -53,8 +57,35 @@ const EMOJI_ALL = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictogra
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 const TABLE_SEP_CELL = /^:?-{2,}:?$/
 
+/**
+ * Noise that must never be spoken: links (with or without a scheme), e-mail
+ * addresses and local file paths. Reading them character by character is both
+ * useless and annoying, so they are removed whole.
+ */
+const NOISE: Array<[RegExp, string]> = [
+  // <https://...> autolinks
+  [/<((?:https?|ftp):\/\/[^>]+)>/giu, ''],
+  // schemes
+  [/\b(?:https?|ftp|file|ssh):\/\/[^\s<>"'，。；、）]+/giu, ''],
+  // www.
+  [/\bwww\.[^\s<>"'，。；、）]+/giu, ''],
+  // e-mail (before bare domains, so the whole address goes)
+  [/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/gu, ''],
+  // git@host:owner/repo
+  [/\b[\w.-]+@[\w.-]+:[^\s<>"'，。；、）]+/gu, ''],
+  // bare domains, optionally with a path
+  [
+    /\b(?:[a-z0-9-]+\.)+(?:com|cn|net|org|io|dev|app|ai|me|co|xyz|edu|gov|top|site|tech|link|run|sh)(?:\/[^\s<>"'，。；、）]*)?/giu,
+    '',
+  ],
+  // POSIX absolute paths (~/..., /Users/..., /tmp/...)
+  [/(?:^|\s)(?:~|\/(?:Users|home|var|tmp|opt|etc|Volumes|private))\/[^\s<>"'，。；、）]*/gu, ' '],
+  // Windows paths
+  [/\b[A-Za-z]:\\[^\s<>"'，。；、）]*/gu, ''],
+]
+
 function stripInline(s: string): string {
-  return s
+  let out = s
     .replace(/`([^`]*)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
@@ -63,9 +94,12 @@ function stripInline(s: string): string {
     .replace(/_([^_\n]+)_/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/<((?:https?:\/\/|mailto:)[^>]+)>/g, '')
-    .replace(/https?:\/\/\S+/g, '')
+  for (const [re, replacement] of NOISE) out = out.replace(re, replacement)
+  // Trailing punctuation left behind by a removed link ("见 github.com/a。").
+  return out
     .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+    .replace(/[（(]\s*[)）]/g, '')
+    .replace(/\s+([，。！？；：、,.!?;:])/g, '$1')
 }
 
 function cellText(cell: string): string {
@@ -193,6 +227,28 @@ const TRAILING_OFFER =
 const SIGNAL =
   /(已完成|完成了|做完|已修复|修复完成|已提交|已推送|已关闭|已创建|成功|失败|报错|错误|异常|结论|结果|建议|注意|必须|需要|共|总计|合计|最高|最低|通过|未通过|剩余|下一步)/
 
+const CJK_RE = /[\u4e00-\u9fff]/gu
+
+/** A sentence that carries Latin letters but no Chinese: speakable? No. */
+function isEnglishSentence(sentence: string): boolean {
+  const letters = (sentence.match(/[A-Za-z]/g) ?? []).length
+  const cjk = (sentence.match(CJK_RE) ?? []).length
+  return letters >= 4 && cjk === 0
+}
+
+/** Drop English-dominant sentences from cleaned text (line structure kept). */
+export function dropEnglishSentences(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      // ASCII period included: English sentences end with it.
+      const parts = line.match(/[^。！？!?.]+[。！？!?.]?/g) ?? []
+      return parts.filter((p) => p.trim() && !isEnglishSentence(p.trim())).join('').trim()
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
 /** Split into sentences, keeping terminal punctuation. */
 function sentencesOf(text: string): string[] {
   const parts = text.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) ?? []
@@ -254,7 +310,15 @@ export function summarizeForSpeech(cleaned: string, options: SpeechOptions = {})
 /** What to synthesize for a completed turn. */
 export function speechForReply(raw: string, options: SpeechOptions = {}): string {
   const clean = options.clean ?? true
-  const cleaned = clean ? cleanForSpeech(raw) : String(raw ?? '').trim()
+  let cleaned = clean ? cleanForSpeech(raw) : String(raw ?? '').trim()
+  if (!cleaned) return ''
+  // `clean: false` means raw passthrough: no shaping, no language filtering.
+  if (clean && (options.english ?? DEFAULTS.english) === 'skip') {
+    cleaned = dropEnglishSentences(cleaned)
+    // An English reply can leave digit-only fragments ("0.8.2"): if nothing
+    // Chinese survives, say nothing rather than read numbers in a vacuum.
+    if (!CJK_RE.test(cleaned) && /[A-Za-z]/.test(String(raw ?? ''))) return ''
+  }
   if (!cleaned) return ''
   if ((options.mode ?? 'summary') === 'summary') return summarizeForSpeech(cleaned, options)
   return cleaned

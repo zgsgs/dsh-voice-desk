@@ -22,6 +22,7 @@
 | BUG-006 | 宿主重启时 `/config` 一次失败，麦克风永久不可用 | P2 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.1 | — |
 | BUG-007 | 会话标题、上下文压缩、auto-review 也被朗读出来 | P3 | `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.1 | — |
 | BUG-008 | 语音朗读原文含 Markdown 标记、表格整行照读、长回复念铺垫 | P2 | `src/speech.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.2 | #2 |
+| BUG-009 | 朗读仍念裸网址/邮箱/本地路径，英文按原文硬读 | P2 | `src/speech.ts` / `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.3 | #3 |
 
 ## 明细
 

@@ -88,6 +88,35 @@ function assert(cond, label, extra) {
   assert(out === '**A**', 'clean=false keeps markdown', out)
 }
 
+// 11. links without a scheme, e-mail and local paths are never spoken
+{
+  const raw = '看 github.com/zgsgs/dsh-voice/issues/3 ，或 www.example.com/a/b?x=1 ，邮件 dev@example.com ，文件 /Users/example/Documents/AI/dsh-voice/src/speech.ts 里。'
+  const out = cleanForSpeech(raw)
+  assert(!out.includes('github.com') && !out.includes('www.') && !out.includes('@example.com'), 'bare url/email stripped', out)
+  assert(!out.includes('/Users/') && !out.includes('speech.ts'), 'local path stripped', out)
+  assert(out.includes('看') && out.includes('文件'), 'surrounding words kept', out)
+}
+
+// 12. English sentences inside a Chinese reply are skipped by default
+{
+  const raw = '已修复。The plugin now cleans Markdown before synthesis. 你重新加载插件就行。'
+  const out = speechForReply(raw, { mode: 'stream' })
+  assert(!out.includes('plugin'), 'english sentence dropped', out)
+  assert(out.includes('已修复') && out.includes('重新加载'), 'chinese sentences kept', out)
+}
+
+// 13. a fully English reply produces no speech (no garbled reading)
+{
+  const out = speechForReply('All tests passed. Version 0.8.2 is ready to ship.', { mode: 'summary' })
+  assert(out === '', 'all-english reply not spoken', JSON.stringify(out))
+}
+
+// 14. english: 'read' restores the old behaviour
+{
+  const out = speechForReply('Hi there, this is English.', { mode: 'stream', english: 'read' })
+  assert(out.includes('English'), 'english kept when configured', out)
+}
+
 if (failures > 0) {
   console.error(`\n${failures} speech test(s) failed`)
   process.exit(1)

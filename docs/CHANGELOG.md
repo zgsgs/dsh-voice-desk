@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.3] — 2026-11-26
+
+### Added
+
+- `speech.english`：`skip`（默认）跳过英文整句，`read` 保持原样照读。
+- 朗读前移除无协议头的裸域名/链接路径、邮箱、`git@` 地址、POSIX/Windows 本地路径。
+
+### Changed
+
+- 纯英文回复不再发声（避免中文音色逐词硬读）；中英混排只念中文句。
+
+### 文档
+
+- README、DESKTOP-FORK 配置块补充 `speech.english`。
+
 ## [0.8.2-desk.2] — 2026-11-26
 
 ### Added
