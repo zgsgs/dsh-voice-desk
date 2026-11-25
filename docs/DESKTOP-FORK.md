@@ -21,7 +21,7 @@
 | 11 | `src/index.ts` | `options.purpose !== undefined` 的请求不朗读 | 标题、上下文压缩、auto-review 是辅助调用，不该念出来 |
 | 12 | `src/speech.ts` | 新增朗读前清洗：去 Markdown/链接/代码/emoji，表格转「列名 + 最高/最低」口语描述 | 原文朗读会把 `**`、`\|`、`---` 念出来，表格整行照读听不出重点 |
 | 13 | `src/index.ts` | `speech.mode=summary`：整轮生成结束后摘要再入 TTS 队列；`stream` 保留逐句低延迟 | 长回复逐字念，寒暄与铺垫盖过结论 |
-| 14 | `src/speech.ts` | 移除裸域名/邮箱/本地路径；英文整句默认不朗读（`speech.english`） | 中文音色硬读英文会串音，长链接逐字符念没有信息量 |
+| 14 | `src/speech.ts` | 移除裸域名/邮箱/本地路径；`speech.english` 默认 auto：混排双语朗读、纯英文静默 | 中文音色硬读英文会串音，长链接逐字符念没有信息量 |
 
 ## 配置
 
