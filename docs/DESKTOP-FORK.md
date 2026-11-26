@@ -31,6 +31,7 @@
 | 29 | `src/client.tsx` | 语音回复设置改注册 `settings.plugins.tab`，融合进「插件」页；内容改为说明 + 设置卡 | 独立设置页太多，插件配置应集中 |
 | 30 | `package.json` / `build.mjs` / `cordis.patch.yml` | 包名改为 `@zgsgs/dsh-voice`，同步 profile 依赖与验证断言 | 已安装列表显示上游作者，插件身份不清 |
 | 31 | `src/client.tsx` | 语音控件迁到 `conversation.input.activity`，电话在左、麦克风在右；profile 移除内置 voice-input bundle | 输入区两个麦克风并存，内置按钮不可用 |
+| 32 | `src/client.tsx` | 新增 Space 按住说话 / Ctrl 开停听写，设置页可改键；快捷键限定输入框，处理空格与组合键冲突 | 键盘输入缺少快捷手势，且不能自定义 |
 | 26 | `src/client.tsx` | 摘要改为正文内强调色段落 + 分隔线；按正文匹配行并插入 markdown body | 面板式卡片位置错乱、挤进动作栏 |
 | 25 | `src/client.tsx` | 录音态停止图标/红色激活态；输入区 Tooltip portal；临时识别写入输入框 | 录音无反馈、提示被裁切、识别结果只在浮层 |
 | 24 | `src/index.ts` | 读全文流式逐句清洗后再入队 | 逐句 delta 直接进 TTS，念出 Markdown 标记 |

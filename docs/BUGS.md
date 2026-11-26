@@ -166,3 +166,9 @@
 - **根因**：两个插件各自注册不同输入槽；内置 `defaultProvider: deepseek-asr` 在当前安装不存在，导致哑按钮。
 - **修复**：profile 移除内置 voice-input bundle 与 speech-to-text 配置；dsh-voice 改注册 `conversation.input.activity`（single），电话在左、麦克风在右。
 - **回归**：91 例测试全绿；verify 注册为 `conversation.input.activity`，4 个注册通过；重启后输入区仅一套语音入口。
+
+### BUG-028 Space 快捷键与普通空格 / Ctrl 组合键冲突
+
+- **现象**：按住 Space 说话会吞掉普通空格；裸 Ctrl 若在 keydown 立即切换，会把 `Ctrl+C` 当成开录音。
+- **修复**：Space 走 300ms 长按定时器，快速 keyup 时补回一个空格；Ctrl 只在无其他按键的 keyup 上切换，组合键标记 chord 后作废；快捷键作用域限定在 `[data-composer-card]`。
+- **回归**：95 例测试全绿，覆盖 Space 长按发送、快速空格、Ctrl 开停、Ctrl+C、改键、同键冲突与设置页捕获。

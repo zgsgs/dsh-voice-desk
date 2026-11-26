@@ -162,6 +162,71 @@ export function setSummaryEnabled(on: boolean): void {
   emitSummarySettings()
 }
 
+/* --- composer shortcuts ---------------------------------------------------
+ * Two gestures, both rebindable in the settings tab. Kept in localStorage
+ * rather than host config so a rebind takes effect without a restart:
+ *   hold:   hold to record, release to send (default Space)
+ *   toggle: press once to listen, again to stop (default Control)
+ * They are scoped to the composer, so ordinary typing elsewhere is untouched.
+ */
+export interface ShortcutSettings { hold: string; toggle: string }
+export const DEFAULT_SHORTCUTS: ShortcutSettings = { hold: ' ', toggle: 'Control' }
+
+const SHORTCUTS_KEY = 'dsh-voice:shortcuts'
+let shortcutOverride: ShortcutSettings | null = null
+const shortcutListeners = new Set<() => void>()
+
+function validShortcut(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0
+}
+
+export function shortcutSettings(): ShortcutSettings {
+  if (shortcutOverride !== null) return shortcutOverride
+  try {
+    const raw = localStorage.getItem(SHORTCUTS_KEY)
+    if (raw !== null) {
+      const parsed = JSON.parse(raw) as Partial<ShortcutSettings>
+      if (validShortcut(parsed.hold) && validShortcut(parsed.toggle) && parsed.hold !== parsed.toggle) {
+        return { hold: parsed.hold, toggle: parsed.toggle }
+      }
+    }
+  } catch {
+    // Corrupt JSON / storage disabled: fall through to the defaults.
+  }
+  return { ...DEFAULT_SHORTCUTS }
+}
+
+export function subscribeShortcuts(fn: () => void): () => void {
+  shortcutListeners.add(fn)
+  return () => shortcutListeners.delete(fn)
+}
+
+function emitShortcuts(): void {
+  for (const fn of shortcutListeners) fn()
+}
+
+/** Returns false when the key is already used by the other gesture. */
+export function setShortcut(action: keyof ShortcutSettings, key: string): boolean {
+  if (!validShortcut(key)) return false
+  const current = shortcutSettings()
+  const other = action === 'hold' ? current.toggle : current.hold
+  if (key === other) return false
+  shortcutOverride = { ...current, [action]: key }
+  try { localStorage.setItem(SHORTCUTS_KEY, JSON.stringify(shortcutOverride)) } catch { /* storage off */ }
+  emitShortcuts()
+  return true
+}
+
+export function resetShortcut(action: keyof ShortcutSettings): boolean {
+  return setShortcut(action, DEFAULT_SHORTCUTS[action])
+}
+
+/** Test hook: drop the module cache so localStorage is the only source. */
+export function __resetShortcutCache(): void {
+  shortcutOverride = null
+  emitShortcuts()
+}
+
 /**
  * Fixed config bootstrap path.
  *
@@ -884,17 +949,51 @@ export function VoiceSettings(): React.ReactElement {
   const [enabled, setEnabledState] = useState(() => summaryEnabled())
   const [position, setPositionState] = useState<SummaryPosition>(() => summaryPosition())
   const [mode, setModeState] = useState<ReadMode>(() => readMode())
+  const [keys, setKeysState] = useState<ShortcutSettings>(() => shortcutSettings())
+  const [capturing, setCapturing] = useState<keyof ShortcutSettings | null>(null)
+  const [keyError, setKeyError] = useState<string | null>(null)
   useEffect(() => {
     const sync = (): void => {
       setEnabledState(summaryEnabled())
       setPositionState(summaryPosition())
       setModeState(readMode())
+      setKeysState(shortcutSettings())
     }
     sync()
     const offSummary = subscribeSummarySettings(sync)
     const offRead = subscribeReadMode(sync)
-    return () => { offSummary(); offRead() }
+    const offKeys = subscribeShortcuts(sync)
+    return () => { offSummary(); offRead(); offKeys() }
   }, [])
+
+  // Capture the next physical key while a row is armed. Capture phase keeps
+  // the composer's own shortcut listener from seeing this key first.
+  useEffect(() => {
+    if (capturing === null) return
+    const onKey = (e: KeyboardEvent): void => {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.key === 'Escape') { setCapturing(null); return }
+      if (e.key.length === 0) return
+      if (!setShortcut(capturing, e.key)) {
+        setKeyError('这个键已经被另一个快捷键占用，请换一个')
+        setCapturing(null)
+        return
+      }
+      setKeyError(null)
+      setCapturing(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [capturing])
+
+  const bindDefault = (which: keyof ShortcutSettings): void => {
+    if (!resetShortcut(which)) {
+      setKeyError('默认键当前被另一个快捷键占用，请先改掉它')
+      return
+    }
+    setKeyError(null)
+  }
   return (
     <section className="dshv-settings" aria-label="语音回复">
       <p className="dshv-settings-desc">
@@ -935,6 +1034,37 @@ export function VoiceSettings(): React.ReactElement {
             aria-pressed={mode === 'summary'} onClick={() => setReadMode('summary')}>读摘要</button>
           <button type="button" className="dshv-opt" data-active={mode === 'full' ? 'true' : undefined}
             aria-pressed={mode === 'full'} onClick={() => setReadMode('full')}>读全文</button>
+        </div>
+      </div>
+      <div className="dshv-setting dshv-setting-keys">
+        <div className="dshv-setting-copy">
+          <div className="dshv-setting-label">快捷键</div>
+          <div className="dshv-setting-hint">
+            按住 {hotkeyLabel(keys.hold)} 说话，松开立即发送；按 {hotkeyLabel(keys.toggle)} 开始听写，再按一次停止，文字留在输入框。只在输入框内生效。
+          </div>
+          {keyError === null ? null : <div className="dshv-setting-error" role="alert">{keyError}</div>}
+        </div>
+        <div className="dshv-key-list">
+          <div className="dshv-key-row">
+            <span className="dshv-key-name">按住说话</span>
+            <kbd className="dshv-keycap">{capturing === 'hold' ? '按键…' : hotkeyLabel(keys.hold)}</kbd>
+            <button type="button" className="dshv-opt" data-active={capturing === 'hold' ? 'true' : undefined}
+              aria-pressed={capturing === 'hold'}
+              onClick={() => { setKeyError(null); setCapturing((v) => v === 'hold' ? null : 'hold') }}>
+              {capturing === 'hold' ? '按下新键' : '修改'}
+            </button>
+            <button type="button" className="dshv-opt" onClick={() => bindDefault('hold')}>默认</button>
+          </div>
+          <div className="dshv-key-row">
+            <span className="dshv-key-name">开 / 停听写</span>
+            <kbd className="dshv-keycap">{capturing === 'toggle' ? '按键…' : hotkeyLabel(keys.toggle)}</kbd>
+            <button type="button" className="dshv-opt" data-active={capturing === 'toggle' ? 'true' : undefined}
+              aria-pressed={capturing === 'toggle'}
+              onClick={() => { setKeyError(null); setCapturing((v) => v === 'toggle' ? null : 'toggle') }}>
+              {capturing === 'toggle' ? '按下新键' : '修改'}
+            </button>
+            <button type="button" className="dshv-opt" onClick={() => bindDefault('toggle')}>默认</button>
+          </div>
         </div>
       </div>
       </div>
@@ -1187,6 +1317,20 @@ const UI_CSS = `
   box-shadow: 0 1px 2px rgba(0,0,0,.12);
   font-weight: 500;
 }
+.dshv-setting-keys { display: block }
+.dshv-setting-copy { min-width: 0; flex: none }
+.dshv-setting-error { margin-top: 6px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary, #f85149) }
+.dshv-key-list { display: flex; flex-direction: column; gap: 2px; width: 100%; margin-top: 8px }
+.dshv-key-row { display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 2px 0 }
+.dshv-key-name { flex: 1 1 auto; min-width: 0; text-align: left; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8b949e) }
+.dshv-keycap {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 58px; height: 26px; padding: 0 8px; box-sizing: border-box;
+  border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));
+  border-radius: 6px; background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08));
+  font: inherit; font-size: 12px; line-height: 1; font-weight: 500;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
 .dshv-visually-hidden {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
@@ -1321,6 +1465,8 @@ const HOLD_THRESHOLD_MS = 260
  * (Ctrl+C) must not open the recorder on the way there.
  */
 const KEY_HOLD_THRESHOLD_MS = 600
+/** Space reaches the recorder sooner: it is an intentional hold-to-talk key. */
+const SPACE_HOLD_THRESHOLD_MS = 300
 
 /** Which input started the current hold — they end differently. */
 type HoldSource = 'pointer' | 'key'
@@ -1549,11 +1695,18 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   const startYRef = useRef(0)
   const armedCancelRef = useRef(false)
   const holdingRef = useRef(false)
-  /** Keyboard hotkey (KeyboardEvent.key) from the host config; '' disables. */
-  const hotkeyRef = useRef('')
-  const [hotkey, setHotkey] = useState('')
-  /** Set when a hold is released normally: the next transcript is submitted. */
-  const submitOnTranscriptRef = useRef(false)
+  /** Rebinding the two composer gestures takes effect immediately. */
+  const shortcutsRef = useRef<ShortcutSettings>(shortcutSettings())
+  const [shortcuts, setShortcutsState] = useState<ShortcutSettings>(() => shortcutSettings())
+  /** A toggle key is down; only a clean keyup (no chord) arms the recorder. */
+  const toggleCandidateRef = useRef(false)
+  const toggleChordRef = useRef(false)
+  /**
+   * What to do when the next transcript lands: `true` = submit, `false` =
+   * leave it in the composer even if host `autoSend` is on, `null` = follow
+   * the host config (tap mode).
+   */
+  const submitOnTranscriptRef = useRef<boolean | null>(null)
   /** Swallow the click that trails a press-to-talk pointerup. */
   const suppressClickRef = useRef(false)
   /** Viewport box of the send key while held, for the mic-glyph cover. */
@@ -1571,6 +1724,15 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   useEffect(() => {
     actionsRef.current = inputActions
   }, [inputActions])
+  useEffect(() => {
+    const sync = (): void => {
+      const next = shortcutSettings()
+      shortcutsRef.current = next
+      setShortcutsState(next)
+    }
+    sync()
+    return subscribeShortcuts(sync)
+  }, [])
 
   /** Drop a live preview that never became a transcript (cancel/failure). */
   const restorePaintedDraft = (): void => {
@@ -1651,9 +1813,8 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
           mode: c.asr.mode ?? 'toggle',
           callMode: c.asr.callMode === true,
         }
-        const hk = c.asr.hotkey ?? ''
-        hotkeyRef.current = hk
-        setHotkey(hk)
+        // Shortcut keys are owned by the settings tab (localStorage), not the
+        // host config, so a rebind applies without restarting DSH.
         // Pass the TTS playback as the echo reference: the ASR engine cancels
         // assistant audio before the barge-in VAD, so a loud TTS voice no
         // longer trips the mic (browser AEC is inconsistent across OSes).
@@ -1699,10 +1860,10 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
           draftRef.current = next
           paintedRef.current = null
           actions.setDraft(next)
-          // Press-to-talk means "release to send", so a released hold submits
-          // regardless of the autoSend config (which governs tap mode).
-          const submitNow = submitOnTranscriptRef.current || c.asr.autoSend
-          submitOnTranscriptRef.current = false
+          // `true` from a released hold submits; `false` from a toggle stop
+          // leaves the text for confirmation; `null` follows tap-mode config.
+          const submitNow = submitOnTranscriptRef.current ?? c.asr.autoSend
+          submitOnTranscriptRef.current = null
           if (submitNow && typeof actions.submit === 'function') {
             setTimeout(() => {
               try {
@@ -1764,21 +1925,23 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     return () => clearTimeout(t)
   }, [error])
 
-  const toggle = async (): Promise<void> => {
+  /**
+   * Start or stop continuous dictation.
+   *
+   * `onTranscript` decides what happens when the final text lands:
+   * - `null`: follow `asr.autoSend` (tap-the-mic behaviour)
+   * - `false`: leave it in the composer (the Control toggle contract)
+   */
+  const toggleDictation = async (onTranscript: boolean | null): Promise<void> => {
     const engine = engineRef.current
     if (!engine) return
-    // A completed press-to-talk still produces a click on pointerup; that
-    // click must not toggle continuous dictation back on.
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false
-      return
-    }
     setError(null)
     try {
+      submitOnTranscriptRef.current = onTranscript
       if (engine.state === 'idle') {
-        callActiveRef.current = callModeRef.current
-        // Clicking the mic while a reply is being read should silence it at
-        // once instead of waiting for the barge-in VAD to catch the first word.
+        callActiveRef.current = false
+        // Starting while a reply is being read should silence it at once
+        // instead of waiting for the barge-in VAD to catch the first word.
         if (playingRef.current) bargeRef.current.skipPlayback()
         await engine.start()
       } else {
@@ -1786,8 +1949,19 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         await engine.stop()
       }
     } catch (e) {
+      submitOnTranscriptRef.current = null
       setError(String(e instanceof Error ? e.message : e))
     }
+  }
+
+  const toggle = async (): Promise<void> => {
+    // A completed press-to-talk still produces a click on pointerup; that
+    // click must not toggle continuous dictation back on.
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false
+      return
+    }
+    await toggleDictation(null)
   }
 
   const toggleCall = (): void => {
@@ -1863,6 +2037,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       setPartial('')
       restorePaintedDraft()
       setSendRect(null)
+      submitOnTranscriptRef.current = null
     }, grace)
     return () => clearTimeout(t)
   }, [pending, asrState])
@@ -1893,7 +2068,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       setPartial('')
       restorePaintedDraft()
       setPending(false)
-      submitOnTranscriptRef.current = false
+      submitOnTranscriptRef.current = null
       void engine?.cancel()
       return
     }
@@ -1907,7 +2082,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
 
   /**
    * Arm the hold timer; shared by the mic button, the composer send key and
-   * the keyboard hotkey.
+   * the keyboard shortcuts.
    *
    * `overlayTarget` is the element whose face should be replaced by the mic
    * glyph once the hold engages (the send key — its arrow icon belongs to the
@@ -2075,45 +2250,101 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     }
   }, [])
 
-  // --- keyboard press-to-talk (hold the hotkey, release to send) ---
+  // --- keyboard shortcuts -------------------------------------------------
   //
-  // Hands stay on the keyboard while coding, so reaching for the send key is
-  // the expensive part of dictation. The default hotkey is a bare modifier,
-  // which means the shortcut it normally starts (Ctrl+C) must stay intact:
-  // the threshold is longer than for pointers, and any other key pressed
-  // during a hold abandons the recording instead of sending it.
+  // Hold-to-talk on Space is the fast path; a bare Control press toggles
+  // continuous dictation. Both are scoped to the composer card, and both are
+  // rebindable from the settings tab — the window listeners read from refs so
+  // a rebind applies without reinstalling them.
+  const composerFocused = (): boolean => {
+    const card = anchorRef.current?.closest('[data-composer-card]')
+    const active = document.activeElement
+    return card !== null && active instanceof Node && card.contains(active)
+  }
+  /** A quick tap of a printable hold key must still produce that character. */
+  const insertShortcutCharacter = (key: string): void => {
+    if (key !== ' ' && key.length !== 1) return
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement)) return
+    if (!active.isContentEditable && active.tagName !== 'TEXTAREA') return
+    const text = key === ' ' ? ' ' : key
+    let inserted = false
+    try { inserted = document.execCommand('insertText', false, text) } catch { /* older hosts */ }
+    if (inserted) return
+    const actions = actionsRef.current
+    if (typeof actions?.setDraft !== 'function') return
+    const next = draftRef.current + text
+    draftRef.current = next
+    actions.setDraft(next)
+  }
+  const toggleDictationRef = useRef(toggleDictation)
+  toggleDictationRef.current = toggleDictation
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      const hk = hotkeyRef.current
-      if (!hk) return
-      if (holdSourceRef.current !== null) {
-        if (e.key === hk) return // auto-repeat of the held key
-        // Escape always discards; other keys only do so for keyboard holds,
-        // where they mean "this was a shortcut, not dictation".
-        if (holdSourceRef.current === 'pointer' && e.key !== 'Escape') return
+      if (e.isComposing) return
+      const keys = shortcutsRef.current
+      // A held Space owns the keyboard until release: any other key means the
+      // user is typing/chording, so discard rather than send a stray capture.
+      if (holdSourceRef.current === 'key') {
+        if (e.key === keys.hold) return
         endHoldRef.current(true)
         return
       }
-      // `isComposing` guards IME candidate windows, where keys belong to the
-      // composition rather than to us.
-      if (e.key !== hk || e.repeat || e.isComposing) return
+      if (!composerFocused()) return
+      // The toggle acts on keyup so Ctrl+C / Ctrl+V never start a recording.
+      if (e.key === keys.toggle && !e.repeat) {
+        toggleCandidateRef.current = true
+        toggleChordRef.current = false
+        // A printable toggle key must not also type its character.
+        if (keys.toggle.length === 1) e.preventDefault()
+        return
+      }
+      if (toggleCandidateRef.current) toggleChordRef.current = true
+      if (e.key !== keys.hold || e.repeat) return
+      if (toggleCandidateRef.current) return
+      // Space crossed with a modifier is a normal composer shortcut, not PTT.
+      if (keys.hold === ' ' && (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey)) return
+      if (keys.hold.length === 1) e.preventDefault()
+      const engine = engineRef.current
+      if (engine === null || engine.state !== 'idle') return
       beginHoldRef.current(
         0,
         undefined,
         () => findSendKeyRef.current(),
         'key',
-        KEY_HOLD_THRESHOLD_MS,
+        keys.hold === ' ' ? SPACE_HOLD_THRESHOLD_MS : KEY_HOLD_THRESHOLD_MS,
       )
     }
     const onKeyUp = (e: KeyboardEvent): void => {
-      if (holdSourceRef.current !== 'key') return
-      if (e.key !== hotkeyRef.current) return
-      endHoldRef.current(false)
+      const keys = shortcutsRef.current
+      if (holdSourceRef.current === 'key') {
+        if (e.key !== keys.hold) return
+        const engaged = holdingRef.current
+        endHoldRef.current(false)
+        // The timer had not fired yet: this was a plain tap of Space (or the
+        // rebound printable key), so put the character back.
+        if (!engaged) insertShortcutCharacter(keys.hold)
+        return
+      }
+      if (e.key === keys.toggle && toggleCandidateRef.current) {
+        if (holdSourceRef.current !== null) {
+          toggleCandidateRef.current = false
+          toggleChordRef.current = false
+          return
+        }
+        const chord = toggleChordRef.current
+        toggleCandidateRef.current = false
+        toggleChordRef.current = false
+        if (!chord) void toggleDictationRef.current(false)
+      }
     }
     // Losing focus mid-hold (cmd-tab) never delivers the keyup, which would
     // leave the recorder running behind another window.
     const onBlur = (): void => {
       if (holdSourceRef.current === 'key') endHoldRef.current(true)
+      toggleCandidateRef.current = false
+      toggleChordRef.current = false
     }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
@@ -2155,7 +2386,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
           pending={pending}
           partial={partial}
           source={holdSource}
-          hotkey={hotkey}
+          hotkey={shortcuts.hold}
         />
       ) : null}
       {(holding || pending) && sendRect ? (
@@ -2186,7 +2417,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         <Tooltip
           label={
             error ??
-            `${STATE_TOOLTIP[asrState]}${asrState === 'idle' && hotkey ? `（或按住 ${hotkeyLabel(hotkey)}）` : ''}`
+            `${STATE_TOOLTIP[asrState]}${asrState === 'idle' ? `（按住 ${hotkeyLabel(shortcuts.hold)} 说话，按 ${hotkeyLabel(shortcuts.toggle)} 开/停）` : ''}`
           }
           side="top"
           portal

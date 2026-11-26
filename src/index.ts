@@ -81,8 +81,8 @@ export interface AsrRuntimeConfig {
   echoReference: boolean
   mode: 'toggle' | 'hold'
   /**
-   * Keyboard press-to-talk key (a `KeyboardEvent.key` value, e.g. 'Control').
-   * Hold it to record, release to send, Escape to discard. Empty disables it.
+   * @deprecated Shortcuts now live in the settings tab. Retained so existing
+   * profile configs still validate; the client ignores this value.
    */
   hotkey: string
 }

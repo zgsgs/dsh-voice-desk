@@ -66,6 +66,7 @@ vi.mock('./asr.ts', () => ({
 const {
   MicButton, ReplayButton, ReplySummary, VoiceSettings, __resetVoiceConfigCache,
   setSummaryPosition, summaryPosition, setSummaryEnabled,
+  setShortcut, shortcutSettings, __resetShortcutCache,
 } = await import('./client.tsx')
 
 const hostConfig = {
@@ -77,6 +78,7 @@ beforeEach(() => {
   engineHandles.current = null
   setSummaryPosition('above')
   setSummaryEnabled(true)
+  __resetShortcutCache()
   try { localStorage.clear() } catch { /* jsdom storage */ }
   // The config is cached per page load; reset it so each test's fetch stub
   // (and hotkey/basePath) takes effect.
@@ -609,58 +611,109 @@ describe('live caption and release feedback', () => {
   })
 })
 
-describe('keyboard press-to-talk', () => {
+describe('keyboard shortcuts', () => {
   const noopBarge = { skipPlayback: vi.fn(), cancelTurn: vi.fn() }
 
-  async function mounted(extra: Record<string, unknown> = {}): Promise<void> {
-    render(<MicButton {...noopBarge} {...extra} />)
+  /** Mount inside a real composer card and focus its editable surface. */
+  async function mounted(extra: Record<string, unknown> = {}): Promise<HTMLElement> {
+    const { container } = render(
+      <div data-composer-card>
+        <textarea data-testid="editor" />
+        <MicButton {...noopBarge} {...extra} />
+      </div>,
+    )
     await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    ;(container.querySelector('[data-testid="editor"]') as HTMLTextAreaElement).focus()
+    return container
   }
 
-  /** Press the hotkey and hold past the 600ms keyboard threshold. */
-  async function holdKey(ms = 700): Promise<void> {
-    fireEvent.keyDown(window, { key: 'Control' })
+  async function holdSpace(ms = 350): Promise<void> {
+    fireEvent.keyDown(window, { key: ' ' })
     await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   }
 
   beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
   afterEach(() => vi.useRealTimers())
 
-  it('records while the hotkey is held and sends on release', async () => {
-    await mounted()
-    await holdKey()
+  it('records while Space is held and sends on release', async () => {
+    const submit = vi.fn()
+    const setDraft = vi.fn()
+    await mounted({
+      inputActions: { setDraft, submit },
+      useInput: (sel: (s: unknown) => unknown) => sel({ draft: '' }),
+    })
+    await holdSpace()
     expect(engineHandles.current!.start).toHaveBeenCalledOnce()
     const hint = document.querySelector('.dshv-ptt-hint') as HTMLElement
-    expect(hint.textContent).toContain('松开')
+    expect(hint.textContent).toContain('Space')
     expect(hint.textContent).toContain('Esc')
-    expect(hint.querySelectorAll('.dshv-kbd').length).toBe(2) // hotkey + Esc
-    fireEvent.keyUp(window, { key: 'Control' })
+    fireEvent.keyUp(window, { key: ' ' })
     expect(engineHandles.current!.stop).toHaveBeenCalledOnce()
-    expect(engineHandles.current!.cancel).not.toHaveBeenCalled()
+    act(() => engineHandles.current!.emitSegment('帮我写个快排'))
+    expect(setDraft).toHaveBeenCalledWith('帮我写个快排')
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    expect(submit).toHaveBeenCalledOnce()
   })
 
-  it('a tapped modifier does not open the recorder', async () => {
-    await mounted()
-    fireEvent.keyDown(window, { key: 'Control' })
-    await act(async () => { await vi.advanceTimersByTimeAsync(200) }) // < 600ms
-    fireEvent.keyUp(window, { key: 'Control' })
-    await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+  it('a quick Space tap types a space and never opens the recorder', async () => {
+    const setDraft = vi.fn()
+    await mounted({ inputActions: { setDraft } })
+    fireEvent.keyDown(window, { key: ' ' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    fireEvent.keyUp(window, { key: ' ' })
     expect(engineHandles.current!.start).not.toHaveBeenCalled()
+    expect(setDraft).toHaveBeenCalledWith(' ')
   })
 
-  it('a real shortcut on the way (Ctrl+C) abandons the pending hold', async () => {
+  it('Control starts and stops dictation, leaving the text for confirmation', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        asr: { mode: 'toggle', autoSend: true },
+        basePath: '/dsh-voice-api',
+      }),
+    })))
+    const submit = vi.fn()
+    const setDraft = vi.fn()
+    await mounted({ inputActions: { setDraft, submit } })
+    fireEvent.keyDown(window, { key: 'Control' })
+    await act(async () => { fireEvent.keyUp(window, { key: 'Control' }) })
+    expect(engineHandles.current!.start).toHaveBeenCalledOnce()
+    fireEvent.keyDown(window, { key: 'Control' })
+    await act(async () => { fireEvent.keyUp(window, { key: 'Control' }) })
+    expect(engineHandles.current!.stop).toHaveBeenCalledOnce()
+    act(() => engineHandles.current!.emitSegment('先不发送'))
+    expect(setDraft).toHaveBeenCalledWith('先不发送')
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    expect(submit).not.toHaveBeenCalled() // autoSend is suppressed on a toggle stop
+  })
+
+  it('Ctrl+C is a chord, not a dictation toggle', async () => {
     await mounted()
     fireEvent.keyDown(window, { key: 'Control' })
-    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
     fireEvent.keyDown(window, { key: 'c' })
+    await act(async () => { fireEvent.keyUp(window, { key: 'c' }) })
+    await act(async () => { fireEvent.keyUp(window, { key: 'Control' }) })
     await act(async () => { await vi.advanceTimersByTimeAsync(700) })
     expect(engineHandles.current!.start).not.toHaveBeenCalled()
     expect(document.querySelector('.dshv-ptt-backdrop')).toBeNull()
   })
 
+  it('a rebound hold key replaces Space immediately', async () => {
+    expect(setShortcut('hold', 'F2')).toBe(true)
+    await mounted()
+    await holdSpace()
+    expect(engineHandles.current!.start).not.toHaveBeenCalled()
+    fireEvent.keyUp(window, { key: ' ' })
+    fireEvent.keyDown(window, { key: 'F2' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(700) })
+    expect(engineHandles.current!.start).toHaveBeenCalledOnce()
+  })
+
   it('a key pressed mid-recording discards the capture', async () => {
     await mounted()
-    await holdKey()
+    await holdSpace()
     fireEvent.keyDown(window, { key: 'c' })
     expect(engineHandles.current!.cancel).toHaveBeenCalledOnce()
     expect(engineHandles.current!.stop).not.toHaveBeenCalled()
@@ -668,7 +721,7 @@ describe('keyboard press-to-talk', () => {
 
   it('Escape discards the capture', async () => {
     await mounted()
-    await holdKey()
+    await holdSpace()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(engineHandles.current!.cancel).toHaveBeenCalledOnce()
     expect(document.querySelector('.dshv-ptt-backdrop')).toBeNull()
@@ -676,31 +729,25 @@ describe('keyboard press-to-talk', () => {
 
   it('losing focus mid-hold discards instead of leaving the mic open', async () => {
     await mounted()
-    await holdKey()
+    await holdSpace()
     fireEvent.blur(window)
     expect(engineHandles.current!.cancel).toHaveBeenCalledOnce()
   })
 
   it('a stray pointer release does not end a keyboard hold', async () => {
     await mounted()
-    await holdKey()
+    await holdSpace()
     fireEvent.pointerUp(window, { pointerId: 1, clientY: 500 })
     expect(engineHandles.current!.stop).not.toHaveBeenCalled()
     expect(engineHandles.current!.cancel).not.toHaveBeenCalled()
     expect(document.querySelector('.dshv-ptt-backdrop')).toBeTruthy()
   })
 
-  it('stays out of the way when the host disables the hotkey', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        asr: { mode: 'toggle', autoSend: false, hotkey: '' },
-        basePath: '/dsh-voice-api',
-      }),
-    })))
-    await mounted()
-    await holdKey()
+  it('leaves Space alone outside the composer', async () => {
+    render(<MicButton {...noopBarge} />)
+    await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    fireEvent.keyDown(window, { key: ' ' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(350) })
     expect(engineHandles.current!.start).not.toHaveBeenCalled()
   })
 })
@@ -918,5 +965,28 @@ describe('VoiceSettings', () => {
     expect(localStorage.getItem('dsh-voice:summary-enabled')).toBe('0')
     fireEvent.click(screen.getByText('读全文'))
     expect(localStorage.getItem('dsh-voice:read-mode')).toBe('full')
+  })
+
+  it('rebinds the two composer shortcuts from the settings tab', () => {
+    render(<VoiceSettings />)
+    const edit = screen.getAllByText('修改')
+    fireEvent.click(edit[0])
+    fireEvent.keyDown(window, { key: 'F2' })
+    expect(shortcutSettings().hold).toBe('F2')
+
+    fireEvent.click(screen.getAllByText('修改')[1])
+    fireEvent.keyDown(window, { key: 'Alt' })
+    expect(shortcutSettings().toggle).toBe('Alt')
+    expect(JSON.parse(localStorage.getItem('dsh-voice:shortcuts') ?? '{}')).toEqual({
+      hold: 'F2', toggle: 'Alt',
+    })
+  })
+
+  it('refuses to bind both gestures to the same key', () => {
+    render(<VoiceSettings />)
+    fireEvent.click(screen.getAllByText('修改')[1])
+    fireEvent.keyDown(window, { key: ' ' })
+    expect(shortcutSettings().toggle).toBe('Control')
+    expect(screen.getByRole('alert').textContent).toContain('占用')
   })
 })

@@ -20,13 +20,14 @@ route), and your speech is transcribed by the host (SenseVoice, CN-native
 simplified-Chinese ASR with punctuation + ITN) and submitted. The reply
 streams back as spoken audio with live captions.
 
-Three ways to dictate:
+Four ways to dictate:
 
 | gesture | behaviour |
 | --- | --- |
 | tap the mic | continuous dictation; the VAD segments on trailing silence |
 | **hold the send key** (or the mic) | records until release, slide up to discard |
-| **hold `Ctrl`** (configurable `asr.hotkey`) | same, without leaving the keyboard; `Esc` discards |
+| **hold `Space`** (default, rebindable in settings) | records while held, live transcript in the composer, release sends immediately |
+| **press `Ctrl`** (default, rebindable in settings) | starts listening; press again to stop, the text stays in the composer |
 
 While a hold is open the overlay shows a **live caption** — the interim
 transcript of what has been said so far — and keeps a spinner up after
@@ -128,7 +129,6 @@ Config (bundle patch row):
       useItn: true                        # inverse text normalization
       autoSend: false
       mode: toggle                        # toggle | hold
-      hotkey: Control                     # keyboard press-to-talk; '' disables
 ```
 
 Model files are fetched through the proxy on first use; warm the cache once
