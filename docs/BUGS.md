@@ -32,6 +32,7 @@
 | BUG-016 | 右下角悬浮框未移除；深色高亮弱；麦克风图标小于官方 | P2 | `src/client.tsx` / `src/highlight.ts` | 已回归 | 0.8.2 | 0.8.2-desk.10 | #10 |
 | BUG-017 | 删悬浮框后按条朗读按钮消失；无人建立 SSE 导致自动朗读静默 | P1 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.11 | #11 |
 | BUG-018 | 三个图标按钮无悬停说明；朗读按钮取正文用错 block 字段导致无声 | P1 | `src/client.tsx` / `src/message-text.ts` | 已回归 | 0.8.2 | 0.8.2-desk.12 | #12 |
+| BUG-019 | 朗读播放中再次点击无法停止，音频继续 | P1 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.13 | #13 |
 
 ## 明细
 
@@ -103,3 +104,9 @@
 - **现象**：纯图标按钮没有说明；点朗读按钮没有声音也不进入动画。
 - **根因**：未使用官方 `Tooltip`；取正文按 `type === 'text'`，而 DSH `AssistantBlock` 是 `kind: 'text'`，`messageText()` 返回空串，`toggleReplay` 直接返回。
 - **修复**：三个按钮套官方 `Tooltip`；新增 `assistantText()` 按 `kind` 取文本并兼容旧 `type`；手动重播前清空帧去重窗口。
+
+### BUG-019 朗读无法停止
+
+- **现象**：点朗读能播，播放中再点不停止，仍继续读完。
+- **根因**：手动朗读的激活状态被逐帧文本匹配覆盖到别的 messageId，第二次点击落入“开始朗读”；停止只按帧里的旧 sessionId 取消，且未清掉 `<audio>` 缓冲。
+- **修复**：手动播放 pin 住自己的 messageId；第二次点击暂停并卸载音频源、按点击的 sessionId 追加 `/cancel`、清除高亮与动画。

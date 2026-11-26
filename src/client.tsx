@@ -178,10 +178,29 @@ export function apply(ctx: any): void {
   }
 
   let playingRefGlobal = false
+  /** Manual playback pins its message; frame-based matching must not steal it. */
+  let pinnedReply: ActiveReply | null = null
+  const stopReplay = (sessionId: string): void => {
+    pinnedReply = null
+    engine.skip()
+    // Cancel by the button's own session id as well: engine.skip() can only
+    // name the session of the frame it last saw, which may already be stale.
+    void fetch(apiUrl('/cancel'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    }).catch(() => undefined)
+    setActiveReply(null)
+  }
+
   const toggleReplay = (sessionId: string, messageId: string): void => {
+    if (pinnedReply !== null
+      && pinnedReply.sessionId === sessionId && pinnedReply.messageId === messageId) {
+      stopReplay(sessionId)
+      return
+    }
     if (isSpeaking(sessionId, messageId)) {
-      engine.skip()
-      setActiveReply(null)
+      stopReplay(sessionId)
       return
     }
     // Starting another message stops whatever is being read right now.
@@ -189,6 +208,7 @@ export function apply(ctx: any): void {
     const text = messageText(sessionId, messageId)
     if (text === '') return
     __clearFrameClaims()
+    pinnedReply = { sessionId, messageId }
     setActiveReply({ sessionId, messageId })
     // If synthesis produces no audio (provider down), drop the spinner-ish
     // state instead of leaving the button animating forever.
@@ -205,9 +225,13 @@ export function apply(ctx: any): void {
   ctx.effect(() => engine.subscribe((s) => {
     playingRefGlobal = s.playing
     if (!s.playing) {
+      pinnedReply = null
       setActiveReply(null)
       return
     }
+    // A manual replay keeps its own button active for the whole read; only
+    // automatic playback needs frame-to-message matching.
+    if (pinnedReply !== null) return
     if (s.caption === null || s.sessionId === null) return
     const matched = matchMessage(s.sessionId, s.caption)
     if (matched !== null) setActiveReply({ sessionId: s.sessionId, messageId: matched })
@@ -454,6 +478,12 @@ function createAudioEngine(): VoicePanelActions {
     queue.length = 0
     clearSpokenHighlight()
     audio.pause()
+    try {
+      audio.removeAttribute('src')
+      audio.load()
+    } catch {
+      // jsdom / older engines may not implement load(); pause already suffices.
+    }
     audio.onended = null
     audio.onerror = null
     setState({ playing: false, caption: null, sessionId: null })
@@ -468,7 +498,6 @@ function createAudioEngine(): VoicePanelActions {
     }
     source?.close()
     source = null
-    setState({ connected: false })
     if (reconnectTimer !== null) clearTimeout(reconnectTimer)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null

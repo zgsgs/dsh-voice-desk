@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.13] — 2026-11-26
+
+### Fixed
+
+- 朗读无法停止：手动播放期间固定 messageId 状态，不再被逐帧匹配改到别的回复；第二次点击走停止分支。
+- 停止时暂停并清空 `<audio>` 缓冲（`removeAttribute('src')` + `load()`），并按按钮自身 sessionId 取消宿主队列，避免尾部继续朗读。
+
+### 测试
+
+- 新增 `test/replay-toggle.test.mjs`：首点发 `/speak` 并进入朗读态；再点按 `sess-1` 取消并退出朗读态。
+
 ## [0.8.2-desk.12] — 2026-11-26
 
 ### Added
