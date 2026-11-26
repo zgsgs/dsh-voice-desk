@@ -2,8 +2,7 @@
 /**
  * Client component tests for the voice UI.
  *
- * VoicePanel is pure (state arrives through the subscribe callback), so it is
- * driven with a fake audio-engine triple. MicButton owns the ASR engine, so
+ * MicButton owns the ASR engine, so
  * ./asr.ts is mocked and the host config fetch is stubbed — the assertions
  * cover the state indicators and the barge-in wiring, not the DSP.
  */
@@ -11,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import type { AsrState } from './asr.ts'
-import type { AudioState, VoicePanelActions } from './client.tsx'
 
 // --- ASR engine mock: lets tests drive state/segment/speech-start edges ---
 
@@ -65,32 +63,7 @@ vi.mock('./asr.ts', () => ({
   },
 }))
 
-const { VoicePanel, MicButton, __resetVoiceConfigCache } = await import('./client.tsx')
-
-/** Fake audio engine: `push` drives the panel through subscribe(). */
-function fakeAudioEngine(): VoicePanelActions & {
-  push(next: AudioState): void
-  connect: ReturnType<typeof vi.fn>
-  disconnect: ReturnType<typeof vi.fn>
-  skip: ReturnType<typeof vi.fn>
-} {
-  const listeners = new Set<(s: AudioState) => void>()
-  let state: AudioState = { connected: false, playing: false, caption: null }
-  return {
-    connect: vi.fn(),
-    disconnect: vi.fn(),
-    skip: vi.fn(),
-    subscribe(fn: (s: AudioState) => void) {
-      listeners.add(fn)
-      fn(state)
-      return () => listeners.delete(fn)
-    },
-    push(next: AudioState) {
-      state = next
-      act(() => { listeners.forEach((fn) => fn(next)) })
-    },
-  }
-}
+const { MicButton, __resetVoiceConfigCache } = await import('./client.tsx')
 
 const hostConfig = {
   asr: { mode: 'toggle' as const, autoSend: false, hotkey: 'Control' },
@@ -112,39 +85,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   cleanup()
-})
-
-describe('VoicePanel', () => {
-  it('connects on mount and shows the offline caption before the stream opens', () => {
-    const engine = fakeAudioEngine()
-    render(<VoicePanel {...engine} />)
-    expect(engine.connect).toHaveBeenCalledOnce()
-    expect(screen.getByText('voice offline')).toBeTruthy()
-  })
-
-  it('switches to the ready caption once connected', () => {
-    const engine = fakeAudioEngine()
-    render(<VoicePanel {...engine} />)
-    engine.push({ connected: true, playing: false, caption: null })
-    expect(screen.getByText('voice ready')).toBeTruthy()
-  })
-
-  it('renders the live caption and a working skip button while playing', () => {
-    const engine = fakeAudioEngine()
-    render(<VoicePanel {...engine} />)
-    engine.push({ connected: true, playing: true, caption: '你好，我是助手' })
-    expect(screen.getByText('你好，我是助手')).toBeTruthy()
-    const skip = screen.getByText('skip')
-    fireEvent.click(skip)
-    expect(engine.skip).toHaveBeenCalledOnce()
-  })
-
-  it('hides the skip button when playback is idle', () => {
-    const engine = fakeAudioEngine()
-    render(<VoicePanel {...engine} />)
-    engine.push({ connected: true, playing: false, caption: 'done' })
-    expect(screen.queryByText('skip')).toBeNull()
-  })
 })
 
 describe('MicButton', () => {
@@ -193,6 +133,27 @@ describe('MicButton', () => {
     act(() => engineHandles.current!.emitSpeechStart())
     expect(skipPlayback).toHaveBeenCalledOnce()
     expect(cancelTurn).toHaveBeenCalledOnce()
+  })
+
+  it('stops the reply immediately when the mic is clicked while it is reading', async () => {
+    const skipPlayback = vi.fn()
+    let feed: ((s: { connected: boolean; playing: boolean; caption: string | null }) => void) | null = null
+    render(
+      <MicButton
+        skipPlayback={skipPlayback}
+        cancelTurn={vi.fn()}
+        subscribeAudio={(fn) => {
+          feed = fn
+          return () => {}
+        }}
+      />,
+    )
+    await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    act(() => feed?.({ connected: true, playing: true, caption: '正在朗读' }))
+    const mic = document.querySelector('[data-dshv="mic"]') as HTMLElement
+    fireEvent.click(mic)
+    await waitFor(() => expect(engineHandles.current!.start).toHaveBeenCalled())
+    expect(skipPlayback).toHaveBeenCalledOnce()
   })
 
   it('appends transcripts to the composer draft', async () => {

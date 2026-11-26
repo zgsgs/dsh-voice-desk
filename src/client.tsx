@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { IconMicrophoneOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { clearSpokenHighlight, highlightSpokenText } from './highlight.ts'
 import {
   createAsrEngine,
@@ -12,9 +13,9 @@ import {
 /**
  * dsh-voice client half: voice playback surface + microphone input.
  *
- * - shell.overlay panel: SSE audio playback with caption + skip (barge-in).
- * - conversation.input.right mic button: RMS endpoint detection + local
- *   whisper transcription, filling the composer draft (optional auto-send).
+ * Playback has no chrome of its own: the sentence being read is painted onto
+ * the reply through the CSS Custom Highlight API, so the composer keeps only
+ * the mic and call buttons.
  */
 
 interface VoiceFrame {
@@ -103,18 +104,6 @@ export const inject = ['slots', 'sessions']
 export function apply(ctx: any): void {
   // --- audio playback engine lives in the apply closure (object layer) ---
   const engine = createAudioEngine()
-
-  ctx.slots.inject('shell.overlay', () =>
-    ctx.slots.register(
-      {
-        name: 'shell.overlay',
-        id: 'voice',
-        order: 100,
-        inject: (): VoicePanelActions => engine,
-      },
-      VoicePanel,
-    ),
-  )
 
   ctx.slots.inject('conversation.input.right', () =>
     ctx.slots.register(
@@ -375,107 +364,6 @@ function createAudioEngine(): VoicePanelActions {
   return sharedEngine
 }
 
-export function VoicePanel(props: VoicePanelActions): React.ReactElement {
-  const { connect, disconnect, skip, subscribe } = props
-  const [state, setState] = useState<AudioState>({
-    connected: false,
-    playing: false,
-    caption: null,
-  })
-
-  useEffect(() => {
-    connect()
-    const unsubscribe = subscribe(setState)
-    return () => {
-      unsubscribe()
-      disconnect()
-    }
-  }, [connect, disconnect, subscribe])
-
-  useStyle(UI_CSS)
-
-  const playing = state.connected && state.playing
-  const dot = playing ? '#2ea043' : state.connected ? '#8b949e' : '#f85149'
-
-  return (
-    <div
-      style={{
-        position: 'fixed',
-        right: 16,
-        bottom: 16,
-        zIndex: 9999,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        padding: '8px 14px',
-        borderRadius: 999,
-        fontSize: 12,
-        fontFamily: 'system-ui, sans-serif',
-        pointerEvents: 'auto',
-        background: 'var(--dsw-alias-bg-layer-1, rgba(22, 24, 28, 0.85))',
-        backdropFilter: 'blur(14px)',
-        WebkitBackdropFilter: 'blur(14px)',
-        border: '0.5px solid var(--dsw-alias-border-l4, rgba(255, 255, 255, 0.08))',
-        boxShadow: '0 8px 28px rgba(0, 0, 0, 0.4)',
-        color: 'var(--dsw-alias-label-secondary, #e6e8eb)',
-        maxWidth: 480,
-        animation: 'dshv-fadein 0.25s ease',
-      }}
-    >
-      {playing ? (
-        <EqualizerBars color="#2ea043" height={13} />
-      ) : (
-        <span
-          style={{
-            width: 8,
-            height: 8,
-            borderRadius: 999,
-            background: dot,
-            flexShrink: 0,
-            transition: 'background 0.2s ease',
-            ...(state.connected
-              ? {}
-              : ({
-                  '--dshv-pulse': 'rgba(248, 81, 73, 0.45)',
-                  animation: 'dshv-pulse 1.6s ease-out infinite',
-                } as Record<string, unknown>)),
-          }}
-        />
-      )}
-      <span
-        key={state.caption ?? 'idle'}
-        style={{
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          animation: 'dshv-fadein 0.2s ease',
-        }}
-      >
-        {state.caption ?? (state.connected ? 'voice ready' : 'voice offline')}
-      </span>
-      {state.playing ? (
-        <button
-          className="dshv-skip"
-          onClick={skip}
-          style={{
-            border: 'none',
-            background: 'var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.14))',
-            color: 'var(--dsw-alias-label-primary, #fff)',
-            borderRadius: 999,
-            padding: '3px 12px',
-            fontSize: 11,
-            cursor: 'pointer',
-            flexShrink: 0,
-            transition: 'background 0.15s ease',
-          }}
-        >
-          skip
-        </button>
-      ) : null}
-    </div>
-  )
-}
-
 // --- microphone input ---
 
 export interface MicSlotActions {
@@ -530,12 +418,13 @@ const UI_CSS = `
   width: 28px; height: 28px; padding: 0; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   border: none; border-radius: var(--dsw-radius-sm, 6px);
-  background: transparent; color: var(--dsw-alias-label-tertiary, #8b949e);
+  background: transparent; color: var(--dsw-alias-label-secondary, #6b7280);
   cursor: pointer;
 }
-/* Same drawing language as the harness dictation icon: 1.5px outline on a
-   24px grid with rounded joins, so the three buttons read as one family. */
-.dshv-icon-btn svg {
+/* The mic is the harness's own IconMicrophoneOutlineRegular. The call glyph is
+   hand-drawn to the same 1.5px outline grid; keep it from inheriting any host
+   stroke overrides. */
+.dshv-line-icon {
   fill: none; stroke: currentColor; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round;
 }
@@ -554,7 +443,7 @@ const UI_CSS = `
 /* Painted through the CSS Custom Highlight API: the read-along marker mutates
    no text nodes, so the host's transcript stays untouched. */
 ::highlight(dshv-speaking) {
-  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 18%, transparent);
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 30%, transparent);
   color: inherit;
 }
 .dshv-visually-hidden {
@@ -1109,6 +998,9 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     try {
       if (engine.state === 'idle') {
         callActiveRef.current = callModeRef.current
+        // Clicking the mic while a reply is being read should silence it at
+        // once instead of waiting for the barge-in VAD to catch the first word.
+        if (playingRef.current) bargeRef.current.skipPlayback()
         await engine.start()
       } else {
         callActiveRef.current = false
@@ -1457,11 +1349,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   const indicator = busy ? (
     <span className="dshv-spinner" />
   ) : (
-    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z" />
-      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-      <path d="M12 19v3" />
-    </svg>
+    <IconMicrophoneOutlineRegular size={18} />
   )
 
 
@@ -1508,7 +1396,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         aria-pressed={callMode}
         title={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l2.02-2.02a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
         </svg>
       </button>

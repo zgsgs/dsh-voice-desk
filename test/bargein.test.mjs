@@ -32,6 +32,7 @@ new Function('require', 'window', code)(requireShim, globalThis.window)
 const pluginExports = registered.factory((id) => {
   if (id === 'react') return react
   if (id === 'react/jsx-runtime') return { jsx: (...a) => a, jsxs: (...a) => a, Fragment: 'F' }
+  if (id === '@deepseek-ai/dsh-client-ui-primitives') return { IconMicrophoneOutlineRegular: () => null }
   throw new Error(`unexpected require: ${id}`)
 })
 

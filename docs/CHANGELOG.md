@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.10] — 2026-11-26
+
+### Changed
+
+- 移除右下角常驻语音悬浮框（状态胶囊 / 字幕 / skip 按钮）；打断改为点麦克风立即静音并开始聆听，或直接开口触发 barge-in。
+- 麦克风改用官方 `IconMicrophoneOutlineRegular`（运行时由 `@deepseek-ai/dsh-client-ui-primitives` 提供），颜色改为 `--dsw-alias-label-secondary`，与听写按钮同源同色。
+- 通话图标按官方 28px / 18px 图标规格重绘，线宽与麦克风统一。
+
+### Fixed
+
+- 深色主题下正文高亮不清晰：底色透明度从 18% 提到 30%，暗色背景同样可见。
+
+### 测试
+
+- 客户端新增「点麦克风立即停止朗读」用例；移除悬浮框相关 4 例；共 69 例。
+- `npm run build` + `npm test` 全绿；`verify-client.mjs` 通过（仅麦克风一个 slot）。
+
 ## [0.8.2-desk.9] — 2026-11-26
 
 ### Changed

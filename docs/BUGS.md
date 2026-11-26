@@ -29,6 +29,7 @@
 | BUG-013 | 语音按钮视觉与 DSH 官方组件不一致；通话模式无就地开关 | P2 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.7 | #7 |
 | BUG-014 | 麦克风/通话/朗读图标为实心自绘，与官方听写细线图标不是一套语言 | P2 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.8 | #8 |
 | BUG-015 | 动作栏喇叭按钮违和；朗读时正文无法定位当前句子 | P2 | `src/client.tsx` / `src/highlight.ts` | 已回归 | 0.8.2 | 0.8.2-desk.9 | #9 |
+| BUG-016 | 右下角悬浮框未移除；深色高亮弱；麦克风图标小于官方 | P2 | `src/client.tsx` / `src/highlight.ts` | 已回归 | 0.8.2 | 0.8.2-desk.10 | #10 |
 
 ## 明细
 
@@ -83,3 +84,8 @@
 
 - **现象**：助手回复动作栏多出一颗喇叭图标，夹在复制/分支/重新生成之间；朗读时正文无指示，长回复不知道读到哪。
 - **修复**：注销 `conversation.chat.assistant-actions` 的朗读按钮；播放音频帧时用 CSS Custom Highlight API 在回复正文里高亮当前句，读完/跳过/断开即清除；匹配忽略空白与大小写，并跳过插件自身浮层，避免误标。
+
+### BUG-016 悬浮框 / 深色高亮 / 图标尺寸
+
+- **现象**：右下角仍保留 voice ready 胶囊；深色主题下正文高亮几乎不可见；麦克风图标比官方听写小且淡。
+- **修复**：删除 `shell.overlay` 面板与组件，点麦克风即静音并开始聆听；麦克风改 import 官方 `IconMicrophoneOutlineRegular`，颜色 `--dsw-alias-label-secondary`；高亮底色提升到 30%。

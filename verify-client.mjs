@@ -39,6 +39,7 @@ console.log('1. registration ok:', registered.id)
 const pluginExports = registered.factory((id) => {
   if (id === 'react') return react
   if (id === 'react/jsx-runtime') return { jsx: (...a) => a, jsxs: (...a) => a, Fragment: 'F' }
+  if (id === '@deepseek-ai/dsh-client-ui-primitives') return { IconMicrophoneOutlineRegular: () => null }
   throw new Error(`unexpected require: ${id}`)
 })
 console.log('2. exports:', Object.keys(pluginExports))
@@ -62,10 +63,9 @@ pluginExports.apply({
   },
 })
 console.log('4. registrations:', registrations.map((r) => `${r.def.name}:${r.def.id}`).join(', '))
-const overlay = registrations.find((r) => r.def.id === 'voice')
 const mic = registrations.find((r) => r.def.id === 'voice-mic')
-if (!overlay || !overlay.hasComponent) throw new Error('shell.overlay voice entry missing')
 if (!mic || !mic.hasComponent) throw new Error('conversation.input.right mic entry missing')
-console.log('5. both slot entries ok')
+if (registrations.some((r) => r.def.id === 'voice')) throw new Error('overlay panel must be gone')
+console.log('5. mic entry ok, no overlay panel')
 
 console.log('ALL CHECKS PASSED')
