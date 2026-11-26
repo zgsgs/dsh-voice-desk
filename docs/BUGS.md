@@ -34,6 +34,7 @@
 | BUG-018 | 三个图标按钮无悬停说明；朗读按钮取正文用错 block 字段导致无声 | P1 | `src/client.tsx` / `src/message-text.ts` | 已回归 | 0.8.2 | 0.8.2-desk.12 | #12 |
 | BUG-019 | 朗读播放中再次点击无法停止，音频继续 | P1 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.13 | #13 |
 | BUG-020 | 读全文流式朗读泄漏 Markdown 标记与网址 | P1 | `src/index.ts` | 已回归 | 0.8.2 | 0.8.2-desk.15 | #15 |
+| BUG-021 | 录音态图标无变化、输入区 Tooltip 被裁切、实时识别不进输入框 | P1 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.16 | #16 |
 
 ## 明细
 
@@ -117,3 +118,9 @@
 - **现象**：选择「读全文」后自动朗读会念 `**`、反引号、链接。
 - **根因**：流式分支把 `text-delta` 切句后直接 `queue.enqueue`，绕过了清洗。
 - **修复**：抽出 `speakPiece`，每句先 `speechForReply(..., mode:'stream')` 再入队。
+
+### BUG-021 录音态与输入区反馈缺失
+
+- **现象**：录音时麦克风图标不变、看不出模式；两个图标无可见悬停说明；实时识别只在长按浮层出现。
+- **根因**：录音态仅改颜色/透明度；`Tooltip` 未加 `portal` 被输入栏裁切；临时文本订阅只绑定长按 `holding`。
+- **修复**：录音态换 `IconStopFillRegular` + 红色底/呼吸环；Tooltip 全部加 `portal`；订阅改为 `holding || recording`，临时文本以基线草稿拼接写入 `setDraft`，最终结果替换、取消恢复。

@@ -11,7 +11,15 @@ export function IconMicrophoneOutlineRegular({ size = 18 }: { size?: number }): 
   )
 }
 
+export function IconStopFillRegular({ size = 14 }: { size?: number }): React.ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="5" y="5" width="14" height="14" rx="2" />
+    </svg>
+  )
+}
+
 /** Test stand-in for the harness tooltip (renders its trigger only). */
-export function Tooltip({ children }: { label: unknown; children: React.ReactElement }): React.ReactElement {
+export function Tooltip({ children }: { label: unknown; portal?: boolean; children: React.ReactElement }): React.ReactElement {
   return children
 }

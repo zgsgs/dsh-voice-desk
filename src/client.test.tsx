@@ -178,6 +178,56 @@ describe('MicButton', () => {
     expect(setDraft).toHaveBeenCalledWith('第一句')
   })
 
+  it('turns into a stop button while recording', async () => {
+    render(<MicButton {...noopBarge} />)
+    await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    const mic = document.querySelector('[data-dshv="mic"]') as HTMLElement
+    expect(mic.getAttribute('data-state')).toBe('idle')
+    act(() => engineHandles.current!.emitState('recording'))
+    expect(mic.getAttribute('data-state')).toBe('recording')
+    expect(mic.getAttribute('aria-label')).toBe('停止听写')
+    // the stop glyph is a filled square, not the mic outline
+    expect(mic.querySelector('rect')).toBeTruthy()
+  })
+
+  it('paints interim transcripts into the composer', async () => {
+    const setDraft = vi.fn()
+    render(
+      <MicButton
+        {...noopBarge}
+        inputActions={{ setDraft }}
+        useInput={(sel) => sel({ draft: '前面的话' })}
+      />,
+    )
+    await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    act(() => engineHandles.current!.emitState('recording'))
+    act(() => engineHandles.current!.emitPartial('正在说的'))
+    expect(setDraft).toHaveBeenLastCalledWith('前面的话 正在说的')
+    act(() => engineHandles.current!.emitPartial('正在说的后半句'))
+    expect(setDraft).toHaveBeenLastCalledWith('前面的话 正在说的后半句')
+    // the final transcript replaces the preview instead of doubling it
+    act(() => engineHandles.current!.emitSegment('正在说的后半句。'))
+    expect(setDraft).toHaveBeenLastCalledWith('前面的话 正在说的后半句。')
+  })
+
+  it('restores the composer when a recording is cancelled', async () => {
+    const setDraft = vi.fn()
+    render(
+      <MicButton
+        {...noopBarge}
+        inputActions={{ setDraft }}
+        useInput={(sel) => sel({ draft: '草稿' })}
+      />,
+    )
+    await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    act(() => engineHandles.current!.emitState('recording'))
+    act(() => engineHandles.current!.emitPartial('半句'))
+    expect(setDraft).toHaveBeenLastCalledWith('草稿 半句')
+    act(() => engineHandles.current!.emitState('idle'))
+    act(() => engineHandles.current!.emitSegment(''))
+    expect(setDraft).toHaveBeenLastCalledWith('草稿')
+  })
+
   it('ignores blank transcripts', async () => {
     const setDraft = vi.fn()
     render(<MicButton {...noopBarge} inputActions={{ setDraft }} useInput={(sel) => sel({ draft: '' })} />)

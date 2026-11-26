@@ -26,6 +26,7 @@
 | 16 | `src/index.ts` / `src/client.tsx` | 新增 `reply.mode`（auto/manual）与 `POST /speak`；每条助手回复注册喇叭图标（`conversation.chat.assistant-actions`） | 用户要能按需朗读单条回复，而不是只能全自动或全静音 |
 | 17 | `src/client.tsx` | 新增 `asr.callMode` 通话循环：播放结束/回合结束 → 自动重开麦克风，手动停止即退出 | 免手持连续对话 |
 | 24 | `src/client.tsx` / `src/reply-summary.ts` / `src/index.ts` | 正文上方摘要卡 + 「摘要/全文」朗读切换；`speech.read` 与 `/read-mode` 同步宿主 | 摘要只在音频侧、用户看不到；长回复只能整段听 |
+| 25 | `src/client.tsx` | 录音态停止图标/红色激活态；输入区 Tooltip portal；临时识别写入输入框 | 录音无反馈、提示被裁切、识别结果只在浮层 |
 | 24 | `src/index.ts` | 读全文流式逐句清洗后再入队 | 逐句 delta 直接进 TTS，念出 Markdown 标记 |
 | 23 | `src/client.tsx` | 朗读按钮 pin 住自身消息；停止时卸载音频源并按点击 session 取消宿主队列 | 手动播放状态被自动匹配覆盖，二次点击停不下来 |
 | 22 | `src/client.tsx` / `src/message-text.ts` | 图标按钮接官方 Tooltip；修复 AssistantBlock 取文本用错字段导致朗读按钮无声 | 图标无说明；点朗读无反应 |

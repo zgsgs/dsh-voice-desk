@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { IconMicrophoneOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconMicrophoneOutlineRegular, IconStopFillRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { clearSpokenHighlight, highlightSpokenText, normalizeForMatch } from './highlight.ts'
 import { assistantText } from './message-text.ts'
 import { replySummary } from './reply-summary.ts'
@@ -718,7 +718,7 @@ function SummaryCard({
     <div className="dshv-summary" data-read-mode={mode} data-dshv-summary-for={messageId}>
       <div className="dshv-summary-head">
         <span className="dshv-summary-kicker">摘要</span>
-        <Tooltip label="选择只读摘要还是完整回复" side="top">
+        <Tooltip label="选择只读摘要还是完整回复" side="top" portal>
           <span className="dshv-tip-anchor">
             <div className="dshv-summary-modes" role="group" aria-label="朗读内容">
               <button
@@ -783,7 +783,7 @@ export function ReplayButton({
       : '朗读这条回复'
 
   return (
-    <Tooltip label={label} side="top">
+    <Tooltip label={label} side="top" portal>
       <span className="dshv-tip-anchor">
         <button
           type="button"
@@ -827,6 +827,21 @@ const STATE_LABEL: Record<AsrState, string> = {
   speech: 'voice: speaking…',
   transcribing: 'voice: transcribing…',
   'loading-model': 'voice: loading model…',
+}
+
+/** Hover copy per state: what the button is doing and what a click will do. */
+const STATE_TOOLTIP: Record<AsrState, string> = {
+  idle: '语音输入：点击开始听写，长按说话、松手发送',
+  recording: '正在听写：点击停止并转写',
+  speech: '正在听写',
+  transcribing: '正在转写，请稍候',
+  'loading-model': '正在加载语音模型，请稍候',
+}
+
+/** Append a transcript to whatever the composer already held. */
+function joinDraft(base: string, text: string): string {
+  const b = base.replace(/\s+$/, '')
+  return b === '' ? text : `${b} ${text}`
 }
 
 const STATE_COLOR: Record<AsrState, string> = {
@@ -881,10 +896,21 @@ const UI_CSS = `
   color: var(--dsw-alias-state-business-primary, #4c8dff);
   background: var(--dsw-alias-interactive-bg-hover-solid, rgba(127, 127, 127, 0.18));
 }
-.dshv-icon-btn[data-state='recording'] { color: var(--dsw-alias-state-error-primary, #f85149) }
 .dshv-icon-btn[data-state='error'] { color: var(--dsw-alias-state-error-primary, #f85149) }
 .dshv-icon-btn[data-state='busy'] { color: var(--dsw-alias-label-tertiary, #8b949e) }
-.dshv-icon-btn[data-state='recording'] svg { animation: dshv-mic-pulse 1.2s ease-in-out infinite }
+/* Recording is a mode, not a hover tint: the glyph becomes a stop square and
+   the button gets a soft red well plus a breathing ring, so it is obvious that
+   a click will stop dictation. */
+.dshv-mic[data-state='recording'] {
+  color: var(--dsw-alias-state-error-primary, #f85149);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 14%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 45%, transparent);
+  animation: dshv-rec-ring 1.4s ease-in-out infinite;
+}
+.dshv-mic[data-state='recording']:hover {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 22%, transparent);
+  color: var(--dsw-alias-state-error-primary, #f85149);
+}
 /* Painted through the CSS Custom Highlight API: the read-along marker mutates
    no text nodes, so the host's transcript stays untouched. */
 ::highlight(dshv-speaking) {
@@ -942,7 +968,10 @@ const UI_CSS = `
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
-@keyframes dshv-mic-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.45 } }
+@keyframes dshv-rec-ring {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 45%, transparent) }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 18%, transparent) }
+}
 .dshv-spinner {
   width: 12px; height: 12px; border-radius: 999px;
   border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
@@ -1276,6 +1305,14 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   const [partial, setPartial] = useState('')
   /** Released, still waiting on the authoritative transcript from the host. */
   const [pending, setPending] = useState(false)
+  /**
+   * Composer text before this utterance started. Interim results are painted
+   * into the input box as `baseDraft + partial`, so typing before recording is
+   * preserved and the final transcript replaces (not doubles) the preview.
+   */
+  const baseDraftRef = useRef('')
+  /** What the live preview last wrote, or null when nothing is painted. */
+  const paintedRef = useRef<string | null>(null)
   /** Call mode: keep listening again after every spoken reply. */
   const [playing, setPlaying] = useState(false)
   const [callMode, setCallMode] = useState(false)
@@ -1311,6 +1348,15 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   useEffect(() => {
     actionsRef.current = inputActions
   }, [inputActions])
+
+  /** Drop a live preview that never became a transcript (cancel/failure). */
+  const restorePaintedDraft = (): void => {
+    if (paintedRef.current === null) return
+    paintedRef.current = null
+    draftRef.current = baseDraftRef.current
+    const actions = actionsRef.current
+    if (typeof actions?.setDraft === 'function') actions.setDraft(baseDraftRef.current)
+  }
   useEffect(() => {
     if (draft !== undefined) draftRef.current = String(draft ?? '')
   }, [draft])
@@ -1389,7 +1435,15 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         // assistant audio before the barge-in VAD, so a loud TTS voice no
         // longer trips the mic (browser AEC is inconsistent across OSes).
         const engine = createAsrEngine(c.asr, c.basePath, getEchoReference)
-        engine.onState(setAsrState)
+        engine.onState((next) => {
+          // Remember the composer baseline at the moment capture really starts;
+          // call mode can restart the mic many times in one session.
+          if (next === 'recording') {
+            baseDraftRef.current = draftRef.current
+            paintedRef.current = null
+          }
+          setAsrState(next)
+        })
         // Barge-in: the leading edge of user speech silences the assistant
         // (always), and stops the running turn when one exists (the stop
         // button route). The same speech then records normally.
@@ -1408,9 +1462,19 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
           const actions = actionsRef.current
           if (!actions || typeof actions.setDraft !== 'function') return
           const trimmed = text.trim()
-          if (!trimmed) return
-          const current = draftRef.current
-          const next = current.trim() === '' ? trimmed : current.replace(/\s+$/, '') + ' ' + trimmed
+          if (!trimmed) {
+            // Nothing recognised: put the composer back instead of leaving the
+            // interim preview frozen there.
+            restorePaintedDraft()
+            return
+          }
+          // No interim text was painted (very short utterance): the composer
+          // still holds the user's own draft, so use it as the baseline.
+          const base = paintedRef.current === null ? draftRef.current : baseDraftRef.current
+          const next = joinDraft(base, trimmed)
+          baseDraftRef.current = next
+          draftRef.current = next
+          paintedRef.current = null
           actions.setDraft(next)
           // Press-to-talk means "release to send", so a released hold submits
           // regardless of the autoSend config (which governs tap mode).
@@ -1539,15 +1603,25 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     })
   }, [holding])
 
-  // Live caption: the engine only asks the host for interim transcripts while
-  // somebody is listening, so subscribing exactly for the overlay's lifetime
-  // is also what keeps the extra recognizer passes off the idle path.
+  // Live transcript: paint interim results straight into the composer, so the
+  // user sees the sentence grow while speaking (the overlay uses the same
+  // `partial`). Subscription lifetime == capture lifetime, which keeps the
+  // extra recognizer passes off the idle path.
   useEffect(() => {
     const engine = engineRef.current
-    if (!holding || !engine || typeof engine.onPartial !== 'function') return
+    const listening = holding || asrState === 'recording'
+    if (!listening || !engine || typeof engine.onPartial !== 'function') return
     setPartial('')
-    return engine.onPartial(setPartial)
-  }, [holding])
+    return engine.onPartial((text) => {
+      setPartial(text)
+      const actions = actionsRef.current
+      if (typeof actions?.setDraft !== 'function') return
+      const base = baseDraftRef.current
+      const next = text.trim() === '' ? base : joinDraft(base, text)
+      paintedRef.current = next
+      actions.setDraft(next)
+    })
+  }, [holding, asrState])
 
   /**
    * Close the release spinner when no transcript is coming.
@@ -1564,6 +1638,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     const t = setTimeout(() => {
       setPending(false)
       setPartial('')
+      restorePaintedDraft()
       setSendRect(null)
     }, grace)
     return () => clearTimeout(t)
@@ -1593,6 +1668,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     if (cancel) {
       setSendRect(null)
       setPartial('')
+      restorePaintedDraft()
       setPending(false)
       submitOnTranscriptRef.current = false
       void engine?.cancel()
@@ -1840,6 +1916,8 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   const micState = error ? 'error' : busy ? 'busy' : asrState === 'recording' ? 'recording' : 'idle'
   const indicator = busy ? (
     <span className="dshv-spinner" />
+  ) : asrState === 'recording' ? (
+    <IconStopFillRegular size={14} />
   ) : (
     <IconMicrophoneOutlineRegular size={18} />
   )
@@ -1864,9 +1942,10 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       <Tooltip
         label={
           error ??
-          `语音输入：点击开始/停止，长按说话${hotkey ? `（或按住 ${hotkeyLabel(hotkey)}）` : ''}`
+          `${STATE_TOOLTIP[asrState]}${asrState === 'idle' && hotkey ? `（或按住 ${hotkeyLabel(hotkey)}）` : ''}`
         }
         side="top"
+        portal
       >
         <span className="dshv-tip-anchor">
           <button
@@ -1876,7 +1955,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
             data-dshv="mic"
             onClick={toggle}
             {...holdProps}
-            aria-label={error ?? STATE_LABEL[asrState]}
+            aria-label={error ?? (asrState === 'recording' ? '停止听写' : STATE_LABEL[asrState])}
           >
             {indicator}
             <span className="dshv-visually-hidden">
@@ -1888,6 +1967,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       <Tooltip
         label={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
         side="top"
+        portal
       >
         <span className="dshv-tip-anchor">
           <button
