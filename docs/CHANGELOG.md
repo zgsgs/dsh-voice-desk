@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.22] — 2026-11-26
+
+### Changed
+
+- 语音插件的麦克风与通话按钮从 `conversation.input.right` 迁到 single slot `conversation.input.activity`，接管原内置听写位置。
+- 两个按钮合并为一个紧凑容器：**电话在左、麦克风在右**，间距 2px，保持 28px 图标节奏。
+- 桌面 profile 移除 `@deepseek-ai/dsh-experimental-voice-input-bundle`，并删除失效的 `speech-to-text` 配置；输入区只保留一套语音入口。
+
 ## [0.8.2-desk.21] — 2026-11-26
 
 ### Changed

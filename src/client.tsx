@@ -410,12 +410,13 @@ export function apply(ctx: any): void {
     ),
   )
 
-  ctx.slots.inject('conversation.input.right', () =>
+  // The activity slot is the built-in dictation seat, immediately after the
+  // model selector. Taking it (and retiring the experimental voice-input
+  // bundle) leaves exactly one mic + call pair in the composer.
+  ctx.slots.inject('conversation.input.activity', () =>
     ctx.slots.register(
       {
-        name: 'conversation.input.right',
-        id: 'voice-mic',
-        order: 50,
+        name: 'conversation.input.activity',
         // Barge-in primitives: skipPlayback is always safe (silence TTS +
         // drop the host synthesis queue); cancelTurn is the stop-button
         // route and is only fired while the session has a running turn.
@@ -1063,6 +1064,9 @@ const UI_CSS = `
    hand-drawn to the same 1.5px outline grid; keep it from inheriting any host
    stroke overrides. */
 .dshv-tip-anchor { display: inline-flex; flex: none }
+/* Call on the left, mic on the right: one compact pair in the composer's
+   activity seat, matching the 28px icon rhythm of the toolbar. */
+.dshv-composer-voice { display: inline-flex; align-items: center; gap: 2px; flex: none }
 .dshv-line-icon {
   fill: none; stroke: currentColor; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round;
@@ -1983,9 +1987,9 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
   // --- press-to-talk on the composer's own send key (Doubao-style) ---
   //
   // The send button belongs to the official InputBar and is not exposed as a
-  // slot, but this component mounts into `conversation.input.right`, i.e. as
-  // a sibling inside the same `.trailing` container — so it can be located
-  // from the DOM and augmented with native listeners.
+  // slot, but this component mounts into `conversation.input.activity`, a
+  // sibling of `.standardControls` inside the same `.trailing` container — so
+  // it can be located from the DOM and augmented with native listeners.
   //
   // Listeners go on the container, not the button: with an empty draft the
   // send key is `disabled`, and disabled controls dispatch no pointer events
@@ -2158,51 +2162,53 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         <SendKeyMicCover rect={sendRect} armedCancel={armedCancel} pending={pending} />
       ) : null}
       {error ? <div className="dshv-toast">{error}</div> : null}
-      <Tooltip
-        label={
-          error ??
-          `${STATE_TOOLTIP[asrState]}${asrState === 'idle' && hotkey ? `（或按住 ${hotkeyLabel(hotkey)}）` : ''}`
-        }
-        side="top"
-        portal
-      >
-        <span className="dshv-tip-anchor">
-          <button
-            ref={anchorRef}
-            className="dshv-icon-btn dshv-mic"
-            data-state={micState}
-            data-dshv="mic"
-            onClick={toggle}
-            {...holdProps}
-            aria-label={error ?? (asrState === 'recording' ? '停止听写' : STATE_LABEL[asrState])}
-          >
-            {indicator}
-            <span className="dshv-visually-hidden">
-              {holding ? (armedCancel ? '松开取消' : '松开发送') : label}
-            </span>
-          </button>
-        </span>
-      </Tooltip>
-      <Tooltip
-        label={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
-        side="top"
-        portal
-      >
-        <span className="dshv-tip-anchor">
-          <button
-            className="dshv-icon-btn"
-            data-dshv="call"
-            data-active={callMode ? 'true' : undefined}
-            onClick={toggleCall}
-            aria-label={callMode ? '关闭通话模式' : '开启通话模式'}
-            aria-pressed={callMode}
-          >
-            <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l2.02-2.02a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-            </svg>
-          </button>
-        </span>
-      </Tooltip>
+      <span className="dshv-composer-voice">
+        <Tooltip
+          label={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
+          side="top"
+          portal
+        >
+          <span className="dshv-tip-anchor">
+            <button
+              className="dshv-icon-btn"
+              data-dshv="call"
+              data-active={callMode ? 'true' : undefined}
+              onClick={toggleCall}
+              aria-label={callMode ? '关闭通话模式' : '开启通话模式'}
+              aria-pressed={callMode}
+            >
+              <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l2.02-2.02a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+              </svg>
+            </button>
+          </span>
+        </Tooltip>
+        <Tooltip
+          label={
+            error ??
+            `${STATE_TOOLTIP[asrState]}${asrState === 'idle' && hotkey ? `（或按住 ${hotkeyLabel(hotkey)}）` : ''}`
+          }
+          side="top"
+          portal
+        >
+          <span className="dshv-tip-anchor">
+            <button
+              ref={anchorRef}
+              className="dshv-icon-btn dshv-mic"
+              data-state={micState}
+              data-dshv="mic"
+              onClick={toggle}
+              {...holdProps}
+              aria-label={error ?? (asrState === 'recording' ? '停止听写' : STATE_LABEL[asrState])}
+            >
+              {indicator}
+              <span className="dshv-visually-hidden">
+                {holding ? (armedCancel ? '松开取消' : '松开发送') : label}
+              </span>
+            </button>
+          </span>
+        </Tooltip>
+      </span>
     </>
   )
 }

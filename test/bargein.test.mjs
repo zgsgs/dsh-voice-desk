@@ -66,7 +66,7 @@ pluginExports.apply({
       return disposer
     },
     register: (def, Comp) => {
-      if (def.id === 'voice-mic') {
+      if (def.name === 'conversation.input.activity') {
         micComponent = Comp
         const actions = def.inject('sess-barge')
         Object.assign(micActions, actions)

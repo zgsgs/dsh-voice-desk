@@ -159,3 +159,10 @@
 - **根因**：列表展示 package.json 的 `name`；为保证兼容一直沿用上游包名，与代码来源无关。
 - **修复**：包名改为 `@zgsgs/dsh-voice`，同步 build 注入 ID、bundle patch、verify 断言、README 配置片段与 ADAPT 文档；桌面 profile 依赖与 bundles 改为新名并重装，插件 id 仍为 `voice`。
 - **回归**：91 例测试全绿；`verify-client` 注册 ID 为 `@zgsgs/dsh-voice`，4 个 slot 通过；profile 软链指向本地仓库。
+
+### BUG-027 输入区两套麦克风并存
+
+- **现象**：内置「语音输入」占用左侧 activity 槽，dsh-voice 占用右侧 right 槽；出现两个麦克风，内置那个还常因 provider 配置错误不可用。
+- **根因**：两个插件各自注册不同输入槽；内置 `defaultProvider: deepseek-asr` 在当前安装不存在，导致哑按钮。
+- **修复**：profile 移除内置 voice-input bundle 与 speech-to-text 配置；dsh-voice 改注册 `conversation.input.activity`（single），电话在左、麦克风在右。
+- **回归**：91 例测试全绿；verify 注册为 `conversation.input.activity`，4 个注册通过；重启后输入区仅一套语音入口。

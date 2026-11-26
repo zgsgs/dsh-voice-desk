@@ -381,7 +381,7 @@ describe('press-to-talk on the composer send key', () => {
 
   /**
    * Reproduce the composer layout: the plugin mounts into
-   * `conversation.input.right`, so the mic button and the official send key
+   * `conversation.input.activity`, so its controls and the official send key
    * are siblings inside the same `.trailing` container.
    */
   async function composer(

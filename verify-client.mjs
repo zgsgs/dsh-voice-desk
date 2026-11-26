@@ -64,10 +64,10 @@ pluginExports.apply({
     },
   },
 })
-console.log('4. registrations:', registrations.map((r) => `${r.def.name}:${r.def.id}`).join(', '))
-const mic = registrations.find((r) => r.def.id === 'voice-mic')
+console.log('4. registrations:', registrations.map((r) => `${r.def.name}${r.def.id ? `:${r.def.id}` : ''}`).join(', '))
+const mic = registrations.find((r) => r.def.name === 'conversation.input.activity')
 const replay = registrations.find((r) => r.def.id === 'voice-replay')
-if (!mic || !mic.hasComponent) throw new Error('conversation.input.right mic entry missing')
+if (!mic || !mic.hasComponent) throw new Error('conversation.input.activity mic entry missing')
 if (!replay || !replay.hasComponent) throw new Error('assistant-actions replay entry missing')
 if (registrations.some((r) => r.def.id === 'voice')) throw new Error('overlay panel must be gone')
 console.log('5. mic + replay entries ok, no overlay panel')
