@@ -810,6 +810,56 @@ describe('ReplySummary', () => {
     document.body.innerHTML = ''
   })
 
+  it('does not attach the summary to another reply when its row is missing', () => {
+    document.body.innerHTML = `
+      <div data-slot="conversation.chat.flow">
+        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
+          <div data-slot="conversation.chat.node"><div><div><p>另一条回复的正文</p></div></div></div>
+        </div>
+        <div data-turn-tail="1"><span id="slot-x"></span></div>
+      </div>`
+    const slot = document.getElementById('slot-x') as HTMLElement
+    render(
+      <ReplySummary
+        messageId="m-missing"
+        summary={() => '这条摘要不属于可见的那条回复。'}
+        text={() => '这条回复已经滚出视口'}
+        readMode={() => 'summary'}
+        setReadMode={vi.fn()}
+        subscribeReadMode={() => () => {}}
+      />,
+      { container: slot },
+    )
+    // no card may be stacked onto the unrelated row or the action row
+    expect(document.querySelector('.dshv-summary')).toBeNull()
+    document.body.innerHTML = ''
+  })
+
+  it('keeps at most one card per message across remounts', () => {
+    document.body.innerHTML = `
+      <div data-slot="conversation.chat.flow">
+        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
+          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
+        </div>
+        <div data-turn-tail="1"><span id="slot-d"></span></div>
+      </div>
+      <div class="dshv-summary-host" data-dshv-summary-for="m-dupe"><div class="dshv-summary">旧摘要</div></div>`
+    const slot = document.getElementById('slot-d') as HTMLElement
+    render(
+      <ReplySummary
+        messageId="m-dupe"
+        summary={() => '新摘要'}
+        text={() => '正文'}
+        readMode={() => 'summary'}
+        setReadMode={vi.fn()}
+        subscribeReadMode={() => () => {}}
+      />,
+      { container: slot },
+    )
+    expect(document.querySelectorAll('.dshv-summary-host[data-dshv-summary-for="m-dupe"]').length).toBe(1)
+    document.body.innerHTML = ''
+  })
+
   it('renders nothing for a short reply', () => {
     const { container } = render(
       <ReplySummary

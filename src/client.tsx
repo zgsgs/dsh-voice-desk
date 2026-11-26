@@ -229,9 +229,42 @@ export function apply(ctx: any): void {
   const messageText = (sessionId: string, messageId: string): string =>
     messageTexts(sessionId).find((m) => m.messageId === messageId)?.text ?? ''
 
-  /** The card paragraph for this reply ('' when the reply is short). */
-  const summaryOf = (sessionId: string, messageId: string): string =>
-    replySummary(messageText(sessionId, messageId), cachedConfig?.speech ?? {})
+  /**
+   * Newest assistant message in this session. Only that reply shows the
+   * summary: painting one above every historical answer buries the
+   * conversation under summaries the reader no longer needs.
+   */
+  const latestMessageId = (sessionId: string): string => {
+    let id = ''
+    let seq = -Infinity
+    let index = 0
+    try {
+      const binding = ctx.sessions.binding(sessionId)
+      if (!binding) return ''
+      const snapshot = ctx.uiConversation.binding(binding).target('chat').getSnapshot()
+      if (!snapshot || !snapshot.nodes || typeof snapshot.nodes.values !== 'function') return ''
+      for (const node of snapshot.nodes.values()) {
+        const data = (node as any)?.data
+        const candidate = data?.finalNode?.messageId
+        if (typeof candidate !== 'string') continue
+        const order = typeof data.finalNode.seq === 'number' ? data.finalNode.seq : index
+        index += 1
+        if (id === '' || order > seq) {
+          id = candidate
+          seq = order
+        }
+      }
+    } catch {
+      // Snapshot shape changed: no summary is safer than a wrong one.
+    }
+    return id
+  }
+
+  /** The card paragraph for this reply ('' when short or not the latest). */
+  const summaryOf = (sessionId: string, messageId: string): string => {
+    if (messageId !== latestMessageId(sessionId)) return ''
+    return replySummary(messageText(sessionId, messageId), cachedConfig?.speech ?? {})
+  }
 
   /** What the speaker button should read, honouring the summary/full switch. */
   const readableText = (sessionId: string, messageId: string): string => {
@@ -703,15 +736,22 @@ function SummaryCard({
           }
         }
       }
-      if (content === null && rows.length > 0) content = rows[rows.length - 1] ?? null
+      // Never fall back to "the last visible row": when old rows are
+      // virtualized away that would stack several messages' summaries onto the
+      // current reply. Only the row that actually contains this reply may host it.
       if (content === null) {
         let previous = anchor.closest('[data-turn-tail]')?.previousElementSibling as HTMLElement | null
         while (previous !== null && !previous.hasAttribute('data-chat-flow-key')) {
           previous = previous.previousElementSibling as HTMLElement | null
         }
-        content = previous
+        if (previous !== null && needle !== ''
+          && normalizeForMatch(previous.textContent ?? '').includes(needle)) content = previous
       }
       if (content === null) return false
+      // One message owns at most one summary card, even across remounts.
+      for (const existing of document.querySelectorAll('.dshv-summary-host')) {
+        if (existing !== card && existing.getAttribute('data-dshv-summary-for') === messageId) existing.remove()
+      }
       // The markdown column is root > body; inserting there keeps the card in
       // the same flex column as the paragraphs, so it reads as part of the
       // reply instead of a floating panel beside it.
