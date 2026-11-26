@@ -717,11 +717,18 @@ async function* tapStream(
   let flushed = false
   let completed = false
   let finishReason: unknown = null
+  // Streaming mode hands sentences over as they arrive, but they still go
+  // through the speech cleaner: reading raw deltas aloud would pronounce
+  // Markdown markers, URLs and code fences literally.
+  const speakPiece = (piece: string): void => {
+    const t = speechForReply(piece, { ...speech, mode: 'stream' }).trim()
+    if (t) queue.enqueue(sessionId, t)
+  }
   const flushOnce = (): void => {
     if (flushed) return
     flushed = true
     if (segmenter) {
-      for (const s of segmenter.flush()) queue.enqueue(sessionId, s)
+      for (const s of segmenter.flush()) speakPiece(s)
       return
     }
     const speechText = speechForReply(raw.slice(0, MAX_SUMMARY_INPUT), speech)
@@ -736,7 +743,7 @@ async function* tapStream(
     for await (const chunk of inner) {
       if (chunk.type === 'text-delta' && chunk.text) {
         if (segmenter) {
-          for (const s of segmenter.feed(chunk.text)) queue.enqueue(sessionId, s)
+          for (const s of segmenter.feed(chunk.text)) speakPiece(s)
         } else if (raw.length < MAX_SUMMARY_INPUT) {
           raw += chunk.text
         }

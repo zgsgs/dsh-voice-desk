@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.15] — 2026-11-26
+
+### Fixed
+
+- 「读全文」的自动朗读逐句流式入队前未清洗，会念出 `**`、反引号、网址等标记；现在每句都走 `speechForReply(..., mode:'stream')`，与手动 `/speak` 规则一致。
+
+### 测试
+
+- 新增 `test/read-full-clean.test.mjs`：全文流式路径不得泄漏 Markdown/网址/代码标记。
+
 ## [0.8.2-desk.14] — 2026-11-26
 
 ### Added
