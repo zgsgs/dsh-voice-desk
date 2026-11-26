@@ -16,9 +16,10 @@
 export interface SpeechOptions {
   /** Strip Markdown before speaking (default true). */
   clean?: boolean
-  /** `stream`: speak sentence by sentence while generating; `summary`: speak
-   *  a compressed version after the turn completes. */
+  /** Deprecated timing switch kept for old configs; `read` decides content. */
   mode?: 'stream' | 'summary'
+  /** What to read: the on-screen summary (default) or the cleaned full reply. */
+  read?: 'summary' | 'full'
   /** Hard cap for the summarized speech (characters). */
   maxChars?: number
   /** Max sentences kept by the summarizer. */
@@ -35,6 +36,7 @@ const DEFAULTS = {
   maxSentences: 3,
   summarizeThreshold: 80,
   english: 'read' as const,
+  read: 'summary' as const,
 }
 
 const EMOJI_WORDS: Array<[RegExp, string]> = [
@@ -222,7 +224,7 @@ const FILLER_PREFIX =
   /^(好的?|好嘞|当然|没问题|收到|明白|了解|我来|我先|我帮你|以下|下面|首先|总的来说|综上|总结一下|简单来说|希望|如果需要|如有需要|另外|顺便|不过|当然可以|OK|Okay)[，,、：:\s]+/i
 
 const TRAILING_OFFER =
-  /^(希望|如需|如果需要|如果还有|需要我|要不要|还有什么|随时|请问|你可以|建议你试试|以上)/
+  /^(希望|如需|如果需要|如果还有|如果你|需要我|要不要|还有什么|随时|请问|你可以|建议你试试|以上)/
 
 const SIGNAL =
   /(已完成|完成了|做完|已修复|修复完成|已提交|已推送|已关闭|已创建|成功|失败|报错|错误|异常|结论|结果|建议|注意|必须|需要|共|总计|合计|最高|最低|通过|未通过|剩余|下一步)/

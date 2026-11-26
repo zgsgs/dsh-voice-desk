@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、长回复摘要，并移除朗读中的网址/邮箱/本地路径、跳过英文整句。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
+> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、长回复摘要、正文上方摘要卡与「摘要/全文」朗读切换，并移除朗读中的网址/邮箱/本地路径、跳过英文整句。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
 
 DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 → 模型流式回答 → 语音朗读，并且支持**开口即打断**（barge-in）。
 
@@ -124,7 +124,8 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
     # 输入两种模式：按住说话（长按麦克风/发送键）与通话模式（asr.callMode）
     speech:
       clean: true                          # 朗读前清洗 Markdown；表格转成「最高/最低」口语描述
-      mode: summary                        # summary：整段生成后摘要再读；stream：边生成边读（低延迟）
+      read: summary                        # summary：只读正文上方的摘要；full：读完整正文（可在每条回复的摘要卡里切换）
+      mode: summary                        # 已废弃，保留兼容旧配置；实际读什么由 read 决定
       maxChars: 180                        # 摘要朗读字数上限
       maxSentences: 3                      # 摘要保留句数
       summarizeThreshold: 80               # 短于此长度不摘要，原样朗读

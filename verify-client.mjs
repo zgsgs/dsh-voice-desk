@@ -38,6 +38,7 @@ console.log('1. registration ok:', registered.id)
 // 2. materialize the factory with a react shim, inspect exports
 const pluginExports = registered.factory((id) => {
   if (id === 'react') return react
+  if (id === 'react-dom') return { createPortal: (node) => node }
   if (id === 'react/jsx-runtime') return { jsx: (...a) => a, jsxs: (...a) => a, Fragment: 'F' }
   if (id === '@deepseek-ai/dsh-client-ui-primitives') return { IconMicrophoneOutlineRegular: () => null, Tooltip: (props) => props.children }
   throw new Error(`unexpected require: ${id}`)

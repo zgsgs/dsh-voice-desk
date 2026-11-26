@@ -134,7 +134,9 @@ export const Config: z<Config> = z.object({
   speech: z
     .object({
       clean: z.boolean().default(true),
+      // Deprecated; kept so existing profiles still load.
       mode: z.union([z.const('stream'), z.const('summary')]).default('summary'),
+      read: z.union([z.const('summary'), z.const('full')]).default('summary'),
       maxChars: z.number().min(40).max(600).default(180),
       maxSentences: z.number().min(1).max(6).default(3),
       summarizeThreshold: z.number().min(20).max(400).default(80),
@@ -154,11 +156,15 @@ export function apply(ctx: Context, config: Config): void {
   const speech: Required<SpeechOptions> = config.speech ?? {
     clean: true,
     mode: 'summary',
+    read: 'summary',
     maxChars: 180,
     maxSentences: 3,
     summarizeThreshold: 80,
     english: 'read',
   }
+  // Runtime choice shared by auto and manual playback; the client flips it
+  // through /read-mode so both halves agree without writing the config file.
+  let readMode: 'summary' | 'full' = speech.read ?? 'summary'
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {
       try {
@@ -196,7 +202,7 @@ export function apply(ctx: Context, config: Config): void {
     // Manual reply mode: the host stays silent; the client replays a chosen
     // message through /speak instead.
     if ((config.reply?.mode ?? 'auto') === 'manual') return next()
-    return tapStream(sessionId, next(), queue, sessionSegmenters, speech)
+    return tapStream(sessionId, next(), queue, sessionSegmenters, speech, readMode)
   })
 
   // --- HTTP surface: SSE stream, cancel, and the wiring ping. ---
@@ -301,8 +307,40 @@ export function apply(ctx: Context, config: Config): void {
     res.statusCode = 200
     res.setHeader('content-type', 'application/json')
     // Always report the normalized base so the client can build its URLs.
-    res.end(JSON.stringify({ asr: config.asr, reply: config.reply ?? { mode: 'auto' }, basePath: base }))
+    res.end(JSON.stringify({
+      asr: config.asr,
+      reply: config.reply ?? { mode: 'auto' },
+      speech: { ...speech, read: readMode },
+      basePath: base,
+    }))
   }
+  // Flip what auto/manual playback reads. The choice is runtime state, not a
+  // config-file write: an unconfigured plugin still respects the switch, and
+  // a restart falls back to `speech.read`.
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: `${base}/read-mode`,
+      handler: (req, res) => {
+        let body = ''
+        req.on('data', (c) => {
+          body += c
+        })
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}') as { mode?: unknown }
+            if (parsed.mode === 'summary' || parsed.mode === 'full') readMode = parsed.mode
+          } catch {
+            // malformed body: keep the current choice
+          }
+          res.statusCode = 200
+          res.setHeader('content-type', 'application/json')
+          res.end(JSON.stringify({ read: readMode }))
+        })
+      },
+    }),
+  )
+
   // Serve /config on the configured base AND on the fixed bootstrap path,
   // so a client that does not know a custom basePath can still discover it.
   for (const prefix of new Set([base, BOOTSTRAP_BASE])) {
@@ -667,8 +705,9 @@ async function* tapStream(
   queue: TtsQueue,
   sessionSegmenters: Map<string, SentenceSegmenter>,
   speech: SpeechOptions,
+  readMode: 'summary' | 'full',
 ): AsyncIterable<StreamChunk> {
-  const summaryMode = (speech.mode ?? 'summary') === 'summary'
+  const summaryMode = readMode === 'summary'
   // Summary mode buffers the whole turn: speaking a compressed version only
   // makes sense once the conclusion exists. Stream mode keeps the old
   // sentence-by-sentence behaviour.

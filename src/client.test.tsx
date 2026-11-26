@@ -63,7 +63,7 @@ vi.mock('./asr.ts', () => ({
   },
 }))
 
-const { MicButton, ReplayButton, __resetVoiceConfigCache } = await import('./client.tsx')
+const { MicButton, ReplayButton, ReplySummary, __resetVoiceConfigCache } = await import('./client.tsx')
 
 const hostConfig = {
   asr: { mode: 'toggle' as const, autoSend: false, hotkey: 'Control' },
@@ -659,12 +659,30 @@ describe('ReplayButton', () => {
         speak={speak}
         isSpeaking={() => true}
         subscribeReplay={subscribeReplay}
+        readMode={() => 'summary'}
+        hasSummary={() => false}
+        subscribeReadMode={() => () => {}}
       />,
     )
     const button = screen.getByLabelText('停止朗读')
     expect(button.getAttribute('data-speaking')).toBe('true')
     fireEvent.click(button)
     expect(speak).toHaveBeenCalledWith('m-1')
+  })
+
+  it('labels the speaker by the selected read content', () => {
+    render(
+      <ReplayButton
+        messageId="m-3"
+        speak={vi.fn()}
+        isSpeaking={() => false}
+        subscribeReplay={() => () => {}}
+        readMode={() => 'full'}
+        hasSummary={() => true}
+        subscribeReadMode={() => () => {}}
+      />,
+    )
+    expect(screen.getByLabelText('朗读全文').getAttribute('data-speaking')).toBeNull()
   })
 
   it('shows the idle label when this reply is not playing', () => {
@@ -674,9 +692,71 @@ describe('ReplayButton', () => {
         speak={vi.fn()}
         isSpeaking={() => false}
         subscribeReplay={() => () => {}}
+        readMode={() => 'summary'}
+        hasSummary={() => false}
+        subscribeReadMode={() => () => {}}
       />,
     )
     expect(screen.getByLabelText('朗读这条回复').getAttribute('data-speaking')).toBeNull()
   })
 })
 
+
+describe('ReplySummary', () => {
+  it('renders the paragraph and switches the read mode', () => {
+    const setReadMode = vi.fn()
+    render(
+      <ReplySummary
+        messageId="m-s"
+        summary={() => '这次修复解决了朗读停不下来的问题，并补了回归用例。'}
+        readMode={() => 'summary'}
+        setReadMode={setReadMode}
+        subscribeReadMode={() => () => {}}
+      />,
+    )
+    expect(screen.getByText('摘要')).toBeTruthy()
+    expect(screen.getByText('这次修复解决了朗读停不下来的问题，并补了回归用例。')).toBeTruthy()
+    fireEvent.click(screen.getByText('读全文'))
+    expect(setReadMode).toHaveBeenCalledWith('full')
+  })
+
+  it('mounts the card above the assistant flow row, not in the action row', () => {
+    document.body.innerHTML = `
+      <div id="flow">
+        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
+          <div data-slot="conversation.chat.node">正文</div>
+        </div>
+        <div data-turn-tail="1"><span id="slot"></span></div>
+      </div>`
+    const slot = document.getElementById('slot') as HTMLElement
+    render(
+      <ReplySummary
+        messageId="m-anchor"
+        summary={() => '这张卡应该位于正文上方。'}
+        readMode={() => 'summary'}
+        setReadMode={vi.fn()}
+        subscribeReadMode={() => () => {}}
+      />,
+      { container: slot },
+    )
+    const flowItem = document.querySelector('[data-chat-flow-key="a-1"]') as HTMLElement
+    const card = flowItem.querySelector('.dshv-summary') as HTMLElement
+    expect(card).toBeTruthy()
+    expect(flowItem.firstElementChild).toBe(document.querySelector('.dshv-summary-host'))
+    expect(document.getElementById('slot')?.textContent).toBe('')
+    document.body.innerHTML = ''
+  })
+
+  it('renders nothing for a short reply', () => {
+    const { container } = render(
+      <ReplySummary
+        messageId="m-short"
+        summary={() => ''}
+        readMode={() => 'summary'}
+        setReadMode={vi.fn()}
+        subscribeReadMode={() => () => {}}
+      />,
+    )
+    expect(container.textContent).toBe('')
+  })
+})
