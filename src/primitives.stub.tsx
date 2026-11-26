@@ -10,3 +10,8 @@ export function IconMicrophoneOutlineRegular({ size = 18 }: { size?: number }): 
     </svg>
   )
 }
+
+/** Test stand-in for the harness tooltip (renders its trigger only). */
+export function Tooltip({ children }: { label: unknown; children: React.ReactElement }): React.ReactElement {
+  return children
+}

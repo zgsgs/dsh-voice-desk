@@ -189,9 +189,9 @@ describe('MicButton', () => {
   it('surfaces a host config failure on the button', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
     render(<MicButton {...noopBarge} />)
-    // short label in the composer, full message in the tooltip
+    // short label on the button, full message in the toast/tooltip
     await waitFor(() => expect(screen.getByText('voice error')).toBeTruthy())
-    expect(screen.getByTitle(/offline/)).toBeTruthy()
+    expect(screen.getAllByText(/offline/).length).toBeGreaterThan(0)
   })
 
   it('offers a call-mode switch beside the mic', async () => {

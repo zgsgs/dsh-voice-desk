@@ -31,6 +31,7 @@
 | BUG-015 | 动作栏喇叭按钮违和；朗读时正文无法定位当前句子 | P2 | `src/client.tsx` / `src/highlight.ts` | 已回归 | 0.8.2 | 0.8.2-desk.9 | #9 |
 | BUG-016 | 右下角悬浮框未移除；深色高亮弱；麦克风图标小于官方 | P2 | `src/client.tsx` / `src/highlight.ts` | 已回归 | 0.8.2 | 0.8.2-desk.10 | #10 |
 | BUG-017 | 删悬浮框后按条朗读按钮消失；无人建立 SSE 导致自动朗读静默 | P1 | `src/client.tsx` | 已回归 | 0.8.2 | 0.8.2-desk.11 | #11 |
+| BUG-018 | 三个图标按钮无悬停说明；朗读按钮取正文用错 block 字段导致无声 | P1 | `src/client.tsx` / `src/message-text.ts` | 已回归 | 0.8.2 | 0.8.2-desk.12 | #12 |
 
 ## 明细
 
@@ -96,3 +97,9 @@
 - **现象**：移除悬浮面板后动作栏没有朗读按钮；自动朗读不再出声。
 - **根因**：朗读按钮随面板一起删除；`/stream` SSE 原由面板组件在挂载时 `connect()`，面板删除后无人发起。
 - **修复**：恢复 assistant-actions 朗读按钮，按音频帧把「正在朗读」映射到具体 messageId；`apply()` 自身建立 SSE 并在卸载时断开；朗读中按钮变强调色并播放声波动画，点击可停止。
+
+### BUG-018 悬停说明与朗读静默
+
+- **现象**：纯图标按钮没有说明；点朗读按钮没有声音也不进入动画。
+- **根因**：未使用官方 `Tooltip`；取正文按 `type === 'text'`，而 DSH `AssistantBlock` 是 `kind: 'text'`，`messageText()` 返回空串，`toggleReplay` 直接返回。
+- **修复**：三个按钮套官方 `Tooltip`；新增 `assistantText()` 按 `kind` 取文本并兼容旧 `type`；手动重播前清空帧去重窗口。

@@ -1,7 +1,8 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { IconMicrophoneOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconMicrophoneOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { clearSpokenHighlight, highlightSpokenText, normalizeForMatch } from './highlight.ts'
+import { assistantText } from './message-text.ts'
 import {
   createAsrEngine,
   type AsrConfig,
@@ -96,6 +97,11 @@ function loadConfig(): Promise<HostConfig> {
  * Not part of the plugin surface — the component tests swap the host config
  * between cases and need the per-page cache to start clean.
  */
+/** Drop replay de-duplication so an immediate manual replay is not swallowed. */
+export function __clearFrameClaims(): void {
+  claimedFrames.clear()
+}
+
 export function __resetVoiceConfigCache(): void {
   configPromise = null
   apiBase = BOOTSTRAP_BASE
@@ -148,10 +154,7 @@ export function apply(ctx: any): void {
         const messageId = data?.finalNode?.messageId
         if (typeof messageId !== 'string') continue
         const blocks: any[] = Array.isArray(data.blocks) ? data.blocks : []
-        const text = blocks
-          .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
-          .map((b) => b.text as string)
-          .join('\n')
+        const text = assistantText(blocks)
         if (text.trim()) out.push({ messageId, text })
       }
     } catch {
@@ -185,6 +188,7 @@ export function apply(ctx: any): void {
     if (playingRefGlobal) engine.skip()
     const text = messageText(sessionId, messageId)
     if (text === '') return
+    __clearFrameClaims()
     setActiveReply({ sessionId, messageId })
     // If synthesis produces no audio (provider down), drop the spinner-ish
     // state instead of leaving the button animating forever.
@@ -510,20 +514,23 @@ export function ReplayButton({ messageId, speak, isSpeaking, subscribeReplay }: 
   }, [messageId, isSpeaking, subscribeReplay])
 
   return (
-    <button
-      type="button"
-      className="dshv-icon-btn dshv-replay"
-      data-speaking={speaking ? 'true' : undefined}
-      title={speaking ? '停止朗读' : '朗读这条回复'}
-      aria-label={speaking ? '停止朗读' : '朗读这条回复'}
-      onClick={() => speak(messageId)}
-    >
-      <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-        <path className="dshv-wave dshv-wave-1" d="M15.5 8.5a5 5 0 0 1 0 7" />
-        <path className="dshv-wave dshv-wave-2" d="M19 5a10 10 0 0 1 0 14" />
-      </svg>
-    </button>
+    <Tooltip label={speaking ? '停止朗读' : '朗读这条回复'} side="top">
+      <span className="dshv-tip-anchor">
+        <button
+          type="button"
+          className="dshv-icon-btn dshv-replay"
+          data-speaking={speaking ? 'true' : undefined}
+          aria-label={speaking ? '停止朗读' : '朗读这条回复'}
+          onClick={() => speak(messageId)}
+        >
+          <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+            <path className="dshv-wave dshv-wave-1" d="M15.5 8.5a5 5 0 0 1 0 7" />
+            <path className="dshv-wave dshv-wave-2" d="M19 5a10 10 0 0 1 0 14" />
+          </svg>
+        </button>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -585,6 +592,7 @@ const UI_CSS = `
 /* The mic is the harness's own IconMicrophoneOutlineRegular. The call glyph is
    hand-drawn to the same 1.5px outline grid; keep it from inheriting any host
    stroke overrides. */
+.dshv-tip-anchor { display: inline-flex; flex: none }
 .dshv-line-icon {
   fill: none; stroke: currentColor; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round;
@@ -1537,37 +1545,49 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         <SendKeyMicCover rect={sendRect} armedCancel={armedCancel} pending={pending} />
       ) : null}
       {error ? <div className="dshv-toast">{error}</div> : null}
-      <button
-        ref={anchorRef}
-        className="dshv-icon-btn dshv-mic"
-        data-state={micState}
-        data-dshv="mic"
-        onClick={toggle}
-        {...holdProps}
-        aria-label={error ?? STATE_LABEL[asrState]}
-        title={
+      <Tooltip
+        label={
           error ??
-          `${STATE_LABEL[asrState]}（长按说话，松开发送${hotkey ? `；也可长按 ${hotkeyLabel(hotkey)}` : ''}）`
+          `语音输入：点击开始/停止，长按说话${hotkey ? `（或按住 ${hotkeyLabel(hotkey)}）` : ''}`
         }
+        side="top"
       >
-        {indicator}
-        <span className="dshv-visually-hidden">
-          {holding ? (armedCancel ? '松开取消' : '松开发送') : label}
+        <span className="dshv-tip-anchor">
+          <button
+            ref={anchorRef}
+            className="dshv-icon-btn dshv-mic"
+            data-state={micState}
+            data-dshv="mic"
+            onClick={toggle}
+            {...holdProps}
+            aria-label={error ?? STATE_LABEL[asrState]}
+          >
+            {indicator}
+            <span className="dshv-visually-hidden">
+              {holding ? (armedCancel ? '松开取消' : '松开发送') : label}
+            </span>
+          </button>
         </span>
-      </button>
-      <button
-        className="dshv-icon-btn"
-        data-dshv="call"
-        data-active={callMode ? 'true' : undefined}
-        onClick={toggleCall}
-        aria-label={callMode ? '关闭通话模式' : '开启通话模式'}
-        aria-pressed={callMode}
-        title={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
+      </Tooltip>
+      <Tooltip
+        label={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}
+        side="top"
       >
-        <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l2.02-2.02a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-        </svg>
-      </button>
+        <span className="dshv-tip-anchor">
+          <button
+            className="dshv-icon-btn"
+            data-dshv="call"
+            data-active={callMode ? 'true' : undefined}
+            onClick={toggleCall}
+            aria-label={callMode ? '关闭通话模式' : '开启通话模式'}
+            aria-pressed={callMode}
+          >
+            <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l2.02-2.02a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+            </svg>
+          </button>
+        </span>
+      </Tooltip>
     </>
   )
 }

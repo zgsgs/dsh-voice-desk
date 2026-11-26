@@ -25,6 +25,7 @@
 | 15 | `src/tts-queue.ts` | 按语言分音色：中英文实例各一条连接，混排按片段路由；短英文片段（<4 字母）不切换 | 单音色读另一语言会串音；`setMetadata` 换音色会重连 |
 | 16 | `src/index.ts` / `src/client.tsx` | 新增 `reply.mode`（auto/manual）与 `POST /speak`；每条助手回复注册喇叭图标（`conversation.chat.assistant-actions`） | 用户要能按需朗读单条回复，而不是只能全自动或全静音 |
 | 17 | `src/client.tsx` | 新增 `asr.callMode` 通话循环：播放结束/回合结束 → 自动重开麦克风，手动停止即退出 | 免手持连续对话 |
+| 22 | `src/client.tsx` / `src/message-text.ts` | 图标按钮接官方 Tooltip；修复 AssistantBlock 取文本用错字段导致朗读按钮无声 | 图标无说明；点朗读无反应 |
 | 21 | `src/client.tsx` | 恢复动作栏朗读按钮：朗读中强调色 + 声波呼吸动画，点击朗读/停止；apply() 自行连接 SSE | 面板删除后失去按条朗读与音频连接 |
 | 20 | `src/client.tsx` | 删除 `shell.overlay` 悬浮面板；麦克风改用官方 `IconMicrophoneOutlineRegular`，颜色对齐 label-secondary；点麦克风先静音再聆听 | 右下角胶囊违和，图标与听写按钮不一致 |
 | 19 | `src/client.tsx` / `src/highlight.ts` | 移除助手动作栏朗读按钮；改为播放时用 CSS Custom Highlight 高亮正文当前句 | 喇叭图标夹在官方动作栏里违和，用户要“读哪句看得见” |
