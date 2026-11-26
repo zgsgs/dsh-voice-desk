@@ -152,3 +152,10 @@
 - **调查**：DS Bot 是接管 `sidebar.settings` 整个设置壳并自建子页，同时把单行开关注入 `settings.general.item`；它不是把面板塞进官方页面。普通插件官方推荐的合并点是 `settings.plugins.tab`，挂在「插件」设置页内。
 - **修复**：撤销 `settings.section:voice-reply`，注册 `settings.plugins.tab:voice-reply`；内容改为说明 + 单张设置卡，去掉页内大标题。
 - **回归**：91 例测试全绿；`node verify-client.mjs` 断言注册为 `settings.plugins.tab:voice-reply`，共 4 个注册。
+
+### BUG-026 插件列表仍显示上游包名
+
+- **现象**：DSH 已安装列表显示 `@haoku123/dsh-voice`，容易误以为装的是上游版本。
+- **根因**：列表展示 package.json 的 `name`；为保证兼容一直沿用上游包名，与代码来源无关。
+- **修复**：包名改为 `@zgsgs/dsh-voice`，同步 build 注入 ID、bundle patch、verify 断言、README 配置片段与 ADAPT 文档；桌面 profile 依赖与 bundles 改为新名并重装，插件 id 仍为 `voice`。
+- **回归**：91 例测试全绿；`verify-client` 注册 ID 为 `@zgsgs/dsh-voice`，4 个 slot 通过；profile 软链指向本地仓库。

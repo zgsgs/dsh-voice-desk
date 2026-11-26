@@ -31,7 +31,7 @@
 
 ## 4. 本机安装与重载
 
-- profile 以 `link:` 指向本仓库：`~/.dsh/profiles/desktop/package.json` 中 `"@haoku123/dsh-voice": "link:/Users/example/Documents/AI/dsh-voice"`，`pnpm-lock.yaml` 同步为 `version: link:../../../Documents/AI/dsh-voice`。
+- profile 以 `link:` 指向本仓库：`~/.dsh/profiles/desktop/package.json` 中 `"@zgsgs/dsh-voice": "link:/Users/example/Documents/AI/dsh-voice"`，`pnpm-lock.yaml` 同步为 `version: link:../../../Documents/AI/dsh-voice`。
 - 改完源码：`npm run build` → 插件页把 voice 关一下再开（或重启 Harness）→ 生效。
 - 首次使用复用内置 SenseVoice 模型：`node scripts/link-builtin-model.mjs`。
 

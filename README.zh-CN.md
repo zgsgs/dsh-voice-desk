@@ -111,7 +111,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
 
 ```yaml
 - id: voice
-  name: '@haoku123/dsh-voice'
+  name: '@zgsgs/dsh-voice'
   config:
     basePath: /dsh-voice-api               # HTTP 路由前缀（/dsh-voice-api/config 始终可作为引导路径）
     enabled: true                          # 关闭后不再挂接 llm/stream

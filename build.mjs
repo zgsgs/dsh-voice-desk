@@ -5,7 +5,7 @@
 import { build } from 'esbuild'
 import { mkdirSync } from 'node:fs'
 
-const PKG_ID = '@haoku123/dsh-voice'
+const PKG_ID = '@zgsgs/dsh-voice'
 
 const PLATFORM_EXTERNALS = [
   'react',

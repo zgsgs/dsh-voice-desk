@@ -117,7 +117,7 @@ Config (bundle patch row):
 
 ```yaml
 - id: voice
-  name: '@haoku123/dsh-voice'
+  name: '@zgsgs/dsh-voice'
   config:
     voice: zh-CN-XiaoxiaoNeural
     cacheDir: ~/.cache/dsh-voice/models   # optional, on-disk model cache

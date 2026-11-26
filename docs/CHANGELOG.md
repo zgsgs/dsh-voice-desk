@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.21] — 2026-11-26
+
+### Changed
+
+- 包名由上游 `@haoku123/dsh-voice` 改为自有 `@zgsgs/dsh-voice`，DSH「已安装插件」列表不再显示上游作者名；插件 id 仍为 `voice`，现有配置保留。
+- 同步更新 build 注入 ID、`cordis.patch.yml` bundle name、`verify-client.mjs` 断言与安装文档；上游出处链接继续保留在 README/差异文档中。
+
 ## [0.8.2-desk.20] — 2026-11-26
 
 ### Changed
