@@ -1161,6 +1161,15 @@ function joinDraft(base: string, text: string): string {
   return b === '' ? text : `${b} ${text}`
 }
 
+/**
+ * A final result that is only punctuation or whitespace is noise, not speech.
+ * SenseVoice occasionally emits "." / "。" for a cough or room noise; sending
+ * it would look like the user meant to send a dot.
+ */
+function hasSpeechText(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text)
+}
+
 const STATE_COLOR: Record<AsrState, string> = {
   idle: '#8b949e',
   recording: '#f85149',
@@ -1407,6 +1416,12 @@ const UI_CSS = `
   font-size: 11px; color: #c9d1d9;
   background: rgba(255, 255, 255, 0.09);
   border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.dshv-toast[data-tone='info'] {
+  color: var(--dsw-alias-label-primary, #e6edf3);
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #17191c) 94%, transparent);
+  border-color: var(--dsw-alias-border-l3, rgba(127,127,127,.3));
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .28);
 }
 .dshv-toast {
   position: fixed; left: 50%; bottom: 104px; z-index: 10001;
@@ -1660,6 +1675,10 @@ function EqualizerBars({ color, height = 12 }: { color: string; height?: number 
 export function MicButton({ useSession, useInput, inputActions, skipPlayback, cancelTurn, subscribeAudio }: MicProps): React.ReactElement {
   const [asrState, setAsrState] = useState<AsrState>('idle')
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** The gesture that just ran expects a transcript; empty results get a hint. */
+  const expectTranscriptRef = useRef(false)
   const engineRef = useRef<AsrEngine | null>(null)
   const configRef = useRef<AsrConfig | null>(null)
   const actionsRef = useRef(inputActions)
@@ -1742,6 +1761,17 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     const actions = actionsRef.current
     if (typeof actions?.setDraft === 'function') actions.setDraft(baseDraftRef.current)
   }
+  const showNotice = (text: string): void => {
+    setNotice(text)
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null
+      setNotice(null)
+    }, 3200)
+  }
+  useEffect(() => () => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+  }, [])
   useEffect(() => {
     if (draft !== undefined) draftRef.current = String(draft ?? '')
   }, [draft])
@@ -1846,12 +1876,17 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
           const actions = actionsRef.current
           if (!actions || typeof actions.setDraft !== 'function') return
           const trimmed = text.trim()
-          if (!trimmed) {
-            // Nothing recognised: put the composer back instead of leaving the
-            // interim preview frozen there.
+          if (!hasSpeechText(trimmed)) {
+            // Nothing recognised (empty or punctuation-only): put the composer
+            // back instead of leaving the interim preview frozen there.
             restorePaintedDraft()
+            if (expectTranscriptRef.current) {
+              expectTranscriptRef.current = false
+              showNotice('未识别到任何语音，请再说一遍')
+            }
             return
           }
+          expectTranscriptRef.current = false
           // No interim text was painted (very short utterance): the composer
           // still holds the user's own draft, so use it as the baseline.
           const base = paintedRef.current === null ? draftRef.current : baseDraftRef.current
@@ -1888,6 +1923,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
           setTimeout(() => {
             const e = engineRef.current
             if (e && e.state === 'idle') {
+              expectTranscriptRef.current = false
               void e.start().catch((failure: unknown) => {
                 setError(micErrorMessage(failure))
                 callActiveRef.current = false
@@ -1936,10 +1972,12 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     const engine = engineRef.current
     if (!engine) return
     setError(null)
+    setNotice(null)
     try {
       submitOnTranscriptRef.current = onTranscript
       if (engine.state === 'idle') {
         callActiveRef.current = false
+        expectTranscriptRef.current = true
         // Starting while a reply is being read should silence it at once
         // instead of waiting for the barge-in VAD to catch the first word.
         if (playingRef.current) bargeRef.current.skipPlayback()
@@ -1947,9 +1985,15 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       } else {
         callActiveRef.current = false
         await engine.stop()
+        // A toggle stop with no final callback still deserves feedback.
+        if (expectTranscriptRef.current) {
+          expectTranscriptRef.current = false
+          showNotice('未识别到任何语音，请再说一遍')
+        }
       }
     } catch (e) {
       submitOnTranscriptRef.current = null
+      expectTranscriptRef.current = false
       setError(String(e instanceof Error ? e.message : e))
     }
   }
@@ -1975,6 +2019,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       // Turning the switch on means "listen now"; if a reply is still playing
       // the playback-end effect will reopen the mic instead.
       if (engine && engine.state === 'idle' && !playingRef.current) {
+        expectTranscriptRef.current = false
         void engine.start().catch((failure: unknown) => {
           setError(micErrorMessage(failure))
           callActiveRef.current = false
@@ -2010,11 +2055,21 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
     if (!listening || !engine || typeof engine.onPartial !== 'function') return
     setPartial('')
     return engine.onPartial((text) => {
-      setPartial(text)
+      setPartial(hasSpeechText(text) ? text : '')
       const actions = actionsRef.current
       if (typeof actions?.setDraft !== 'function') return
       const base = baseDraftRef.current
-      const next = text.trim() === '' ? base : joinDraft(base, text)
+      if (!hasSpeechText(text)) {
+        // Punctuation-only interim: keep the user's original draft, do not paint
+        // a stray dot into the composer.
+        if (paintedRef.current !== null) {
+          paintedRef.current = null
+          draftRef.current = base
+          actions.setDraft(base)
+        }
+        return
+      }
+      const next = joinDraft(base, text)
       paintedRef.current = next
       actions.setDraft(next)
     })
@@ -2038,6 +2093,10 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       restorePaintedDraft()
       setSendRect(null)
       submitOnTranscriptRef.current = null
+      if (expectTranscriptRef.current) {
+        expectTranscriptRef.current = false
+        showNotice('未识别到任何语音，请再说一遍')
+      }
     }, grace)
     return () => clearTimeout(t)
   }, [pending, asrState])
@@ -2069,6 +2128,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       restorePaintedDraft()
       setPending(false)
       submitOnTranscriptRef.current = null
+      expectTranscriptRef.current = false
       void engine?.cancel()
       return
     }
@@ -2108,6 +2168,8 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       setPending(false)
       setPartial('')
       setError(null)
+      setNotice(null)
+      expectTranscriptRef.current = true
       const target = overlayTarget?.()
       if (target) {
         const r = target.getBoundingClientRect()
@@ -2118,6 +2180,7 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
         // overlay looks like "press-to-talk does nothing", so surface the
         // reason in the overlay itself before tearing it down.
         setError(micErrorMessage(err))
+        expectTranscriptRef.current = false
         holdingRef.current = false
         holdSourceRef.current = null
         setHolding(false)
@@ -2392,7 +2455,11 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
       {(holding || pending) && sendRect ? (
         <SendKeyMicCover rect={sendRect} armedCancel={armedCancel} pending={pending} />
       ) : null}
-      {error ? <div className="dshv-toast">{error}</div> : null}
+      {error ? (
+        <div className="dshv-toast">{error}</div>
+      ) : notice ? (
+        <div className="dshv-toast" data-tone="info" role="status">{notice}</div>
+      ) : null}
       <span className="dshv-composer-voice">
         <Tooltip
           label={callMode ? '通话模式已开启：回答结束后自动继续聆听' : '通话模式：开启后免按住，自动接着聆听'}

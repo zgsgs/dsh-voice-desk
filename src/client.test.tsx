@@ -608,6 +608,25 @@ describe('live caption and release feedback', () => {
     act(() => engineHandles.current!.emitState('idle'))
     await act(async () => { await vi.advanceTimersByTimeAsync(400) })
     expect(document.querySelector('.dshv-ptt-backdrop')).toBeNull()
+    // Silence is not a send: tell the user instead of looking like a dropped hold.
+    expect(document.querySelector('.dshv-toast[data-tone="info"]')!.textContent).toContain('未识别到任何语音')
+  })
+
+  it('does not send a punctuation-only result', async () => {
+    const setDraft = vi.fn()
+    const submit = vi.fn()
+    const btn = await mounted({
+      inputActions: { setDraft, submit },
+      useInput: (sel: (s: unknown) => unknown) => sel({ draft: '' }),
+    })
+    await hold(btn)
+    act(() => engineHandles.current!.emitPartial('。'))
+    fireEvent.pointerUp(btn, { pointerId: 1, clientY: 500 })
+    act(() => engineHandles.current!.emitSegment('。'))
+    expect(setDraft).not.toHaveBeenCalledWith('。')
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    expect(submit).not.toHaveBeenCalled()
+    expect(document.querySelector('.dshv-toast[data-tone="info"]')!.textContent).toContain('未识别到任何语音')
   })
 })
 
@@ -687,6 +706,18 @@ describe('keyboard shortcuts', () => {
     expect(setDraft).toHaveBeenCalledWith('先不发送')
     await act(async () => { await vi.advanceTimersByTimeAsync(100) })
     expect(submit).not.toHaveBeenCalled() // autoSend is suppressed on a toggle stop
+  })
+
+  it('Control stop with no speech shows the same hint and sends nothing', async () => {
+    const submit = vi.fn()
+    await mounted({ inputActions: { submit } })
+    fireEvent.keyDown(window, { key: 'Control' })
+    await act(async () => { fireEvent.keyUp(window, { key: 'Control' }) })
+    fireEvent.keyDown(window, { key: 'Control' })
+    await act(async () => { fireEvent.keyUp(window, { key: 'Control' }) })
+    expect(engineHandles.current!.stop).toHaveBeenCalledOnce()
+    expect(submit).not.toHaveBeenCalled()
+    expect(document.querySelector('.dshv-toast[data-tone="info"]')!.textContent).toContain('未识别到任何语音')
   })
 
   it('Ctrl+C is a chord, not a dictation toggle', async () => {
