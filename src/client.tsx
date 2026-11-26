@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { IconMicrophoneOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { clearSpokenHighlight, highlightSpokenText } from './highlight.ts'
+import { clearSpokenHighlight, highlightSpokenText, normalizeForMatch } from './highlight.ts'
 import {
   createAsrEngine,
   type AsrConfig,
@@ -36,6 +36,8 @@ export interface AudioState {
   connected: boolean
   playing: boolean
   caption: string | null
+  /** Session that produced the frame being played (null when idle). */
+  sessionId: string | null
 }
 
 interface HostConfig {
@@ -99,11 +101,129 @@ export function __resetVoiceConfigCache(): void {
   apiBase = BOOTSTRAP_BASE
 }
 
-export const inject = ['slots', 'sessions']
+export const inject = ['slots', 'sessions', 'uiConversation']
 
 export function apply(ctx: any): void {
   // --- audio playback engine lives in the apply closure (object layer) ---
   const engine = createAudioEngine()
+  // No overlay owns the stream any more, so the plugin itself must keep the
+  // SSE connection alive for auto playback and read-along highlighting.
+  engine.connect()
+  ctx.effect(() => () => engine.disconnect())
+
+  // --- per-message read-aloud button: state + commands live here ---
+  interface ActiveReply {
+    sessionId: string
+    messageId: string
+  }
+  let activeReply: ActiveReply | null = null
+  const replayListeners = new Set<() => void>()
+  const emitReplay = (): void => {
+    for (const fn of replayListeners) fn()
+  }
+  const setActiveReply = (next: ActiveReply | null): void => {
+    if (next === activeReply) return
+    if (next !== null && activeReply !== null
+      && next.sessionId === activeReply.sessionId && next.messageId === activeReply.messageId) return
+    activeReply = next
+    emitReplay()
+  }
+  const subscribeReplay = (fn: () => void): () => void => {
+    replayListeners.add(fn)
+    return () => replayListeners.delete(fn)
+  }
+  const isSpeaking = (sessionId: string, messageId: string): boolean =>
+    activeReply !== null && activeReply.sessionId === sessionId && activeReply.messageId === messageId
+
+  /** All text blocks of a session's assistant messages, newest last. */
+  const messageTexts = (sessionId: string): { messageId: string; text: string }[] => {
+    const out: { messageId: string; text: string }[] = []
+    try {
+      const binding = ctx.sessions.binding(sessionId)
+      if (!binding) return out
+      const snapshot = ctx.uiConversation.binding(binding).target('chat').getSnapshot()
+      if (!snapshot || !snapshot.nodes || typeof snapshot.nodes.values !== 'function') return out
+      for (const node of snapshot.nodes.values()) {
+        const data = (node as any)?.data
+        const messageId = data?.finalNode?.messageId
+        if (typeof messageId !== 'string') continue
+        const blocks: any[] = Array.isArray(data.blocks) ? data.blocks : []
+        const text = blocks
+          .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+          .map((b) => b.text as string)
+          .join('\n')
+        if (text.trim()) out.push({ messageId, text })
+      }
+    } catch {
+      // Snapshot shape changed: leave the action row inert instead of crashing.
+    }
+    return out
+  }
+
+  const messageText = (sessionId: string, messageId: string): string =>
+    messageTexts(sessionId).find((m) => m.messageId === messageId)?.text ?? ''
+
+  /** Which message a spoken sentence belongs to (newest match wins). */
+  const matchMessage = (sessionId: string, caption: string): string | null => {
+    const needle = normalizeForMatch(caption)
+    if (needle === '') return null
+    const items = messageTexts(sessionId)
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (normalizeForMatch(items[i].text).includes(needle)) return items[i].messageId
+    }
+    return null
+  }
+
+  let playingRefGlobal = false
+  const toggleReplay = (sessionId: string, messageId: string): void => {
+    if (isSpeaking(sessionId, messageId)) {
+      engine.skip()
+      setActiveReply(null)
+      return
+    }
+    // Starting another message stops whatever is being read right now.
+    if (playingRefGlobal) engine.skip()
+    const text = messageText(sessionId, messageId)
+    if (text === '') return
+    setActiveReply({ sessionId, messageId })
+    // If synthesis produces no audio (provider down), drop the spinner-ish
+    // state instead of leaving the button animating forever.
+    window.setTimeout(() => {
+      if (!playingRefGlobal && isSpeaking(sessionId, messageId)) setActiveReply(null)
+    }, 6000)
+    void fetch(apiUrl('/speak'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ sessionId, text }),
+    }).catch(() => setActiveReply(null))
+  }
+
+  ctx.effect(() => engine.subscribe((s) => {
+    playingRefGlobal = s.playing
+    if (!s.playing) {
+      setActiveReply(null)
+      return
+    }
+    if (s.caption === null || s.sessionId === null) return
+    const matched = matchMessage(s.sessionId, s.caption)
+    if (matched !== null) setActiveReply({ sessionId: s.sessionId, messageId: matched })
+  }))
+
+  ctx.slots.inject('conversation.chat.assistant-actions', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.assistant-actions',
+        id: 'voice-replay',
+        order: 20,
+        inject: (sessionId: string): ReplayInjected => ({
+          speak: (messageId: string) => toggleReplay(sessionId, messageId),
+          isSpeaking: (messageId: string) => isSpeaking(sessionId, messageId),
+          subscribeReplay,
+        }),
+      },
+      ReplayButton,
+    ),
+  )
 
   ctx.slots.inject('conversation.input.right', () =>
     ctx.slots.register(
@@ -229,7 +349,7 @@ let sharedEngine: VoicePanelActions | null = null
 function createAudioEngine(): VoicePanelActions {
   if (sharedEngine !== null) return sharedEngine
   const listeners = new Set<(s: AudioState) => void>()
-  let state: AudioState = { connected: false, playing: false, caption: null }
+  let state: AudioState = { connected: false, playing: false, caption: null, sessionId: null }
   const queue: VoiceFrame[] = []
   const audio = audioElement
   let source: EventSource | null = null
@@ -251,7 +371,7 @@ function createAudioEngine(): VoicePanelActions {
     const frame = queue.shift()
     if (!frame) {
       clearSpokenHighlight()
-      setState({ playing: false, caption: null })
+      setState({ playing: false, caption: null, sessionId: null })
       return
     }
     // Ensure the shared graph exists before the element plays, so the echo
@@ -276,7 +396,7 @@ function createAudioEngine(): VoicePanelActions {
     } catch {
       // DOM shapes differ between harness versions; never break playback.
     }
-    setState({ playing: true, caption: frame.text })
+    setState({ playing: true, caption: frame.text, sessionId: frame.sessionId })
     void audio.play().catch(() => {
       setState({ playing: false })
     })
@@ -332,7 +452,7 @@ function createAudioEngine(): VoicePanelActions {
     audio.pause()
     audio.onended = null
     audio.onerror = null
-    setState({ playing: false, caption: null })
+    setState({ playing: false, caption: null, sessionId: null })
     // Drop sentences the host has queued but not synthesized yet, then reopen
     // the SSE stream so old audio cannot keep trailing in after the barge-in.
     if (activeSessionId !== null) {
@@ -365,6 +485,47 @@ function createAudioEngine(): VoicePanelActions {
 }
 
 // --- microphone input ---
+
+export interface ReplayInjected {
+  speak(messageId: string): void
+  isSpeaking(messageId: string): boolean
+  subscribeReplay(fn: () => void): () => void
+}
+
+interface ReplayProps extends ReplayInjected {
+  messageId: string
+}
+
+/**
+ * Read this reply aloud, or stop it if this reply is the one playing.
+ * The icon sits in the official action row, so it uses the same 18px thin
+ * glyph; while reading, the two sound arcs animate outward.
+ */
+export function ReplayButton({ messageId, speak, isSpeaking, subscribeReplay }: ReplayProps): React.ReactElement {
+  const [speaking, setSpeaking] = useState(() => isSpeaking(messageId))
+  useEffect(() => {
+    const sync = (): void => setSpeaking(isSpeaking(messageId))
+    sync()
+    return subscribeReplay(sync)
+  }, [messageId, isSpeaking, subscribeReplay])
+
+  return (
+    <button
+      type="button"
+      className="dshv-icon-btn dshv-replay"
+      data-speaking={speaking ? 'true' : undefined}
+      title={speaking ? '停止朗读' : '朗读这条回复'}
+      aria-label={speaking ? '停止朗读' : '朗读这条回复'}
+      onClick={() => speak(messageId)}
+    >
+      <svg className="dshv-line-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+        <path className="dshv-wave dshv-wave-1" d="M15.5 8.5a5 5 0 0 1 0 7" />
+        <path className="dshv-wave dshv-wave-2" d="M19 5a10 10 0 0 1 0 14" />
+      </svg>
+    </button>
+  )
+}
 
 export interface MicSlotActions {
   /** Silence TTS playback and drop the host synthesis queue. Always safe. */
@@ -428,6 +589,13 @@ const UI_CSS = `
   fill: none; stroke: currentColor; stroke-width: 1.5;
   stroke-linecap: round; stroke-linejoin: round;
 }
+@keyframes dshv-wave { 0%, 100% { opacity: 0.25 } 50% { opacity: 1 } }
+/* While this reply is being read the speaker turns accent-coloured and the
+   two arcs breathe outward, so “which reply is speaking” is visible at a
+   glance even when the read-along highlight is off-screen. */
+.dshv-replay[data-speaking='true'] { color: var(--dsw-alias-state-business-primary, #4d6bfe) }
+.dshv-replay[data-speaking='true'] .dshv-wave-1 { animation: dshv-wave 0.9s ease-in-out infinite }
+.dshv-replay[data-speaking='true'] .dshv-wave-2 { animation: dshv-wave 0.9s ease-in-out 0.3s infinite }
 .dshv-icon-btn:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.14));
   color: var(--dsw-alias-label-secondary, #c9d1d9);

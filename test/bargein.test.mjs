@@ -47,6 +47,7 @@ globalThis.fetch = (url, init) => {
 const micActions = {}
 let micComponent = null
 pluginExports.apply({
+  effect: (fn) => { const d = fn(); return () => { if (typeof d === 'function') d() } },
   sessions: {
     binding: (sessionId) => ({
       session: {
@@ -81,9 +82,9 @@ console.log('  ok  mic inject face carries skipPlayback + cancelTurn')
 
 // 1. skipPlayback: POSTs the host cancel route with the right sessionId
 micActions.skipPlayback()
-if (fetchCalls.length !== 1) throw new Error('skipPlayback did not call the host cancel route')
-if (fetchCalls[0].url !== '/dsh-voice-api/cancel') throw new Error('wrong url: ' + fetchCalls[0].url)
-if (!fetchCalls[0].body.includes('sess-barge')) throw new Error('wrong body: ' + fetchCalls[0].body)
+const cancelCall = fetchCalls.find((c) => c.url === '/dsh-voice-api/cancel')
+if (!cancelCall) throw new Error('skipPlayback did not call the host cancel route')
+if (!cancelCall.body.includes('sess-barge')) throw new Error('wrong body: ' + cancelCall.body)
 console.log('  ok  skipPlayback drops the host synthesis queue via /cancel')
 
 // 2. cancelTurn: routes through the session cancel (stop-button path)

@@ -50,6 +50,7 @@ console.log('3. inject:', pluginExports.inject)
 // 3. drive apply() with a minimal ctx/slots spy capturing both slot registrations
 const registrations = []
 pluginExports.apply({
+  effect: (fn) => { const d = fn(); return () => { if (typeof d === 'function') d() } },
   slots: {
     inject: (_name, fn) => {
       const disposer = fn()
@@ -64,8 +65,10 @@ pluginExports.apply({
 })
 console.log('4. registrations:', registrations.map((r) => `${r.def.name}:${r.def.id}`).join(', '))
 const mic = registrations.find((r) => r.def.id === 'voice-mic')
+const replay = registrations.find((r) => r.def.id === 'voice-replay')
 if (!mic || !mic.hasComponent) throw new Error('conversation.input.right mic entry missing')
+if (!replay || !replay.hasComponent) throw new Error('assistant-actions replay entry missing')
 if (registrations.some((r) => r.def.id === 'voice')) throw new Error('overlay panel must be gone')
-console.log('5. mic entry ok, no overlay panel')
+console.log('5. mic + replay entries ok, no overlay panel')
 
 console.log('ALL CHECKS PASSED')

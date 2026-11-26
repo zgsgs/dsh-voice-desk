@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.11] — 2026-11-26
+
+### Added
+
+- 恢复每条助手回复动作栏的朗读按钮（`conversation.chat.assistant-actions`）。
+- 朗读中该按钮变强调色，两道声波做呼吸动画；自动朗读也会跟随到对应消息。
+- 点击切换：未朗读 → 朗读这条；正在朗读 → 立即停止。
+
+### Fixed
+
+- 悬浮面板删除后无人建立 `/stream` SSE，自动朗读静默的回归：改由插件 `apply()` 连接并在卸载时断开。
+
+### 测试
+
+- 新增 ReplayButton 用例（验证朗读态与点击）；点麦克风静音用例保留；共 71 例。
+- `npm run build` + `npm test` 全绿；`verify-client.mjs` 校验 mic + replay 两个 slot，且无 overlay。
+
 ## [0.8.2-desk.10] — 2026-11-26
 
 ### Changed

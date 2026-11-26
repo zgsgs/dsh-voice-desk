@@ -63,7 +63,7 @@ vi.mock('./asr.ts', () => ({
   },
 }))
 
-const { MicButton, __resetVoiceConfigCache } = await import('./client.tsx')
+const { MicButton, ReplayButton, __resetVoiceConfigCache } = await import('./client.tsx')
 
 const hostConfig = {
   asr: { mode: 'toggle' as const, autoSend: false, hotkey: 'Control' },
@@ -648,3 +648,35 @@ describe('keyboard press-to-talk', () => {
     expect(engineHandles.current!.start).not.toHaveBeenCalled()
   })
 })
+
+describe('ReplayButton', () => {
+  it('reads the reply on click and reports the speaking state', () => {
+    const speak = vi.fn()
+    const subscribeReplay = vi.fn(() => () => {})
+    render(
+      <ReplayButton
+        messageId="m-1"
+        speak={speak}
+        isSpeaking={() => true}
+        subscribeReplay={subscribeReplay}
+      />,
+    )
+    const button = screen.getByLabelText('停止朗读')
+    expect(button.getAttribute('data-speaking')).toBe('true')
+    fireEvent.click(button)
+    expect(speak).toHaveBeenCalledWith('m-1')
+  })
+
+  it('shows the idle label when this reply is not playing', () => {
+    render(
+      <ReplayButton
+        messageId="m-2"
+        speak={vi.fn()}
+        isSpeaking={() => false}
+        subscribeReplay={() => () => {}}
+      />,
+    )
+    expect(screen.getByLabelText('朗读这条回复').getAttribute('data-speaking')).toBeNull()
+  })
+})
+
