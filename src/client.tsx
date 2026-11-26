@@ -339,6 +339,7 @@ export function apply(ctx: any): void {
         order: 10,
         inject: (sessionId: string): SummaryInjected => ({
           summary: (messageId: string) => summaryOf(sessionId, messageId),
+          text: (messageId: string) => messageText(sessionId, messageId),
           readMode,
           setReadMode,
           subscribeReadMode,
@@ -629,6 +630,8 @@ interface ReplayProps extends ReplayInjected {
 
 export interface SummaryInjected {
   summary(messageId: string): string
+  /** Full reply text, used to find the matching flow row in the DOM. */
+  text(messageId: string): string
   readMode(): ReadMode
   setReadMode(mode: ReadMode): void
   subscribeReadMode(fn: () => void): () => void
@@ -639,13 +642,14 @@ interface SummaryProps extends SummaryInjected {
 }
 
 /** Card shown above an assistant reply, with the summary/full read switch. */
-export function ReplySummary({ messageId, summary, readMode, setReadMode, subscribeReadMode }: SummaryProps): React.ReactElement | null {
+export function ReplySummary({ messageId, summary, text: fullText, readMode, setReadMode, subscribeReadMode }: SummaryProps): React.ReactElement | null {
   const text = summary(messageId)
   if (text === '') return null
   return (
     <SummaryCard
       messageId={messageId}
       text={text}
+      fullText={fullText(messageId)}
       readMode={readMode}
       setReadMode={setReadMode}
       subscribeReadMode={subscribeReadMode}
@@ -654,16 +658,17 @@ export function ReplySummary({ messageId, summary, readMode, setReadMode, subscr
 }
 
 function SummaryCard({
-  messageId, text, readMode, setReadMode, subscribeReadMode,
+  messageId, text, fullText, readMode, setReadMode, subscribeReadMode,
 }: {
   messageId: string
   text: string
+  fullText: string
   readMode: SummaryInjected['readMode']
   setReadMode: SummaryInjected['setReadMode']
   subscribeReadMode: SummaryInjected['subscribeReadMode']
 }): React.ReactElement {
   const anchorRef = useRef<HTMLSpanElement>(null)
-  const [host, setHost] = useState<HTMLElement | 'inline' | null>(null)
+  const [host, setHost] = useState<HTMLElement | null>(null)
   const [mode, setMode] = useState<ReadMode>(() => readMode())
   useEffect(() => {
     const sync = (): void => setMode(readMode())
@@ -680,36 +685,73 @@ function SummaryCard({
     let observer: MutationObserver | null = null
 
     const place = (): boolean => {
-      const tail = anchor.closest('[data-turn-tail]') as HTMLElement | null
-      if (tail === null) return false
-      // The assistant content row is the flow item right before the turn tail.
-      // Keep the card inside that item so the flow still has exactly one row
-      // per node (virtualizers and paging anchors count those rows).
-      let content = tail.previousElementSibling as HTMLElement | null
-      let fallback: HTMLElement | null = null
-      while (content !== null) {
-        if (content.hasAttribute('data-chat-flow-key')) {
-          if (fallback === null) fallback = content
-          if (content.getAttribute('data-chat-flow-kind') === 'assistant-step') break
+      // Find the flow row that actually holds this reply, rather than trusting
+      // "the row before the turn tail": a turn can end with tool/process rows,
+      // and folded reasoning groups push the answer away from the tail.
+      const flow = anchor.closest('[data-slot="conversation.chat.flow"]')
+        ?? document.querySelector('[data-slot="conversation.chat.flow"]')
+      if (flow === null) return false
+      const needle = normalizeForMatch(fullText).slice(-48)
+      const rows = Array.from(flow.querySelectorAll<HTMLElement>('[data-chat-flow-kind="assistant-step"]'))
+        .filter((row) => !row.hasAttribute('hidden') && row.offsetParent !== null)
+      let content: HTMLElement | null = null
+      if (needle !== '') {
+        for (const row of rows) {
+          if (normalizeForMatch(row.textContent ?? '').includes(needle)) {
+            content = row
+            break
+          }
         }
-        content = content.previousElementSibling as HTMLElement | null
       }
-      content = content ?? fallback
+      if (content === null && rows.length > 0) content = rows[rows.length - 1] ?? null
+      if (content === null) {
+        let previous = anchor.closest('[data-turn-tail]')?.previousElementSibling as HTMLElement | null
+        while (previous !== null && !previous.hasAttribute('data-chat-flow-key')) {
+          previous = previous.previousElementSibling as HTMLElement | null
+        }
+        content = previous
+      }
       if (content === null) return false
-      content.insertBefore(card, content.firstChild)
+      // The markdown column is root > body; inserting there keeps the card in
+      // the same flex column as the paragraphs, so it reads as part of the
+      // reply instead of a floating panel beside it.
+      const nodeSlot = content.querySelector('[data-slot="conversation.chat.node"]')
+      const body = nodeSlot?.firstElementChild?.firstElementChild
+      const target = body !== null && body !== undefined && body.childElementCount > 0 ? body : content
+      target.insertBefore(card, target.firstChild)
       if (observer === null) {
         observer = new MutationObserver(() => {
           if (!card.isConnected) place()
         })
-        observer.observe(content, { childList: true })
+        observer.observe(target, { childList: true })
       }
       return true
     }
 
-    if (place()) setHost(card)
-    else setHost('inline')
+    let retry: MutationObserver | null = null
+    if (place()) {
+      setHost(card)
+    } else {
+      // The flow may still be mounting (streaming/paging). Retry briefly
+      // instead of falling back to an inline card squeezed into the action row.
+      setHost(null)
+      retry = new MutationObserver(() => {
+        if (card.isConnected) return
+        if (place()) {
+          setHost(card)
+          retry?.disconnect()
+          retry = null
+        }
+      })
+      retry.observe(document.body, { childList: true, subtree: true })
+      window.setTimeout(() => {
+        retry?.disconnect()
+        retry = null
+      }, 5000)
+    }
     return () => {
       observer?.disconnect()
+      retry?.disconnect()
       card.remove()
     }
   }, [messageId])
@@ -750,7 +792,7 @@ function SummaryCard({
   return (
     <>
       <span ref={anchorRef} className="dshv-summary-anchor" aria-hidden="true" />
-      {host === null ? null : host === 'inline' ? card : createPortal(card, host)}
+      {host === null ? null : createPortal(card, host)}
     </>
   )
 }
@@ -917,52 +959,44 @@ const UI_CSS = `
   background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 30%, transparent);
   color: inherit;
 }
-/* Summary card sits above the reply body. It is a separate flow row, so the
-   read-along highlight never has to paint through it. */
+/* Summary sits in the reply's own text column, directly above the body:
+   accent-coloured prose, one hairline divider, no panel chrome. */
 .dshv-summary-anchor { display: none }
 .dshv-summary-host { display: block; min-width: 0 }
 .dshv-summary {
   box-sizing: border-box; width: 100%;
-  margin: 0 0 12px;
-  padding: 10px 12px 11px;
-  border: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.28));
-  border-left: 2px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 55%, transparent);
-  border-radius: var(--dsw-radius-lg, 8px);
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 7%, var(--dsw-alias-bg-layer-1, #fff));
+  margin: 0 0 2px;
+  padding: 0 0 10px;
+  border: 0;
+  border-bottom: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.3));
+  background: transparent;
 }
 .dshv-summary-head {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; margin-bottom: 5px;
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 12px; margin-bottom: 3px;
 }
 .dshv-summary-kicker {
-  font-size: 11px; line-height: 16px; font-weight: 500;
+  font-size: 11px; line-height: 16px; font-weight: 600;
   letter-spacing: .08em;
   color: var(--dsw-alias-state-business-primary, #4d6bfe);
 }
 .dshv-summary-text {
-  margin: 0; font-size: 13px; line-height: 21px;
-  color: var(--dsw-alias-label-secondary, #57606a);
+  margin: 0;
+  font-size: 13.5px; line-height: 21px;
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 82%, var(--dsw-alias-label-primary, #24292f));
   white-space: pre-wrap;
 }
-.dshv-summary-modes {
-  display: inline-flex; align-items: center;
-  border: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.28));
-  border-radius: var(--dsw-radius-sm, 6px); overflow: hidden;
-}
+.dshv-summary-modes { display: inline-flex; align-items: center; gap: 10px }
 .dshv-summary-mode {
-  height: 22px; padding: 0 8px;
-  border: 0; background: transparent; cursor: pointer;
-  font: inherit; font-size: 12px; line-height: 22px;
+  height: 16px; padding: 0;
+  border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 11px; line-height: 16px;
   color: var(--dsw-alias-label-tertiary, #8b949e);
-}
-.dshv-summary-mode + .dshv-summary-mode {
-  border-left: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.28));
 }
 .dshv-summary-mode:hover { color: var(--dsw-alias-label-primary, #24292f) }
 .dshv-summary-mode[data-active='true'] {
   color: var(--dsw-alias-state-business-primary, #4d6bfe);
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 12%, transparent);
-  font-weight: 500;
+  font-weight: 600;
 }
 .dshv-visually-hidden {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;

@@ -755,14 +755,24 @@ describe('ReplayButton', () => {
 describe('ReplySummary', () => {
   it('renders the paragraph and switches the read mode', () => {
     const setReadMode = vi.fn()
+    document.body.innerHTML = `
+      <div data-slot="conversation.chat.flow">
+        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
+          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
+        </div>
+        <div data-turn-tail="1"><span id="slot-s"></span></div>
+      </div>`
+    const slot = document.getElementById('slot-s') as HTMLElement
     render(
       <ReplySummary
         messageId="m-s"
         summary={() => '这次修复解决了朗读停不下来的问题，并补了回归用例。'}
+        text={() => '正文'}
         readMode={() => 'summary'}
         setReadMode={setReadMode}
         subscribeReadMode={() => () => {}}
       />,
+      { container: slot },
     )
     expect(screen.getByText('摘要')).toBeTruthy()
     expect(screen.getByText('这次修复解决了朗读停不下来的问题，并补了回归用例。')).toBeTruthy()
@@ -772,9 +782,9 @@ describe('ReplySummary', () => {
 
   it('mounts the card above the assistant flow row, not in the action row', () => {
     document.body.innerHTML = `
-      <div id="flow">
+      <div data-slot="conversation.chat.flow" id="flow">
         <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
-          <div data-slot="conversation.chat.node">正文</div>
+          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
         </div>
         <div data-turn-tail="1"><span id="slot"></span></div>
       </div>`
@@ -782,7 +792,8 @@ describe('ReplySummary', () => {
     render(
       <ReplySummary
         messageId="m-anchor"
-        summary={() => '这张卡应该位于正文上方。'}
+        summary={() => '这段摘要应该位于正文上方。'}
+        text={() => '正文'}
         readMode={() => 'summary'}
         setReadMode={vi.fn()}
         subscribeReadMode={() => () => {}}
@@ -792,7 +803,9 @@ describe('ReplySummary', () => {
     const flowItem = document.querySelector('[data-chat-flow-key="a-1"]') as HTMLElement
     const card = flowItem.querySelector('.dshv-summary') as HTMLElement
     expect(card).toBeTruthy()
-    expect(flowItem.firstElementChild).toBe(document.querySelector('.dshv-summary-host'))
+    // inside the markdown body column, immediately above the paragraph
+    const body = flowItem.querySelector('p:not(.dshv-summary-text)')?.parentElement as HTMLElement
+    expect(body.firstElementChild).toBe(document.querySelector('.dshv-summary-host'))
     expect(document.getElementById('slot')?.textContent).toBe('')
     document.body.innerHTML = ''
   })
@@ -802,6 +815,7 @@ describe('ReplySummary', () => {
       <ReplySummary
         messageId="m-short"
         summary={() => ''}
+        text={() => ''}
         readMode={() => 'summary'}
         setReadMode={vi.fn()}
         subscribeReadMode={() => () => {}}
