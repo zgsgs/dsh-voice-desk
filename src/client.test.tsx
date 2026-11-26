@@ -63,7 +63,10 @@ vi.mock('./asr.ts', () => ({
   },
 }))
 
-const { MicButton, ReplayButton, ReplySummary, __resetVoiceConfigCache } = await import('./client.tsx')
+const {
+  MicButton, ReplayButton, ReplySummary, VoiceSettings, __resetVoiceConfigCache,
+  setSummaryPosition, summaryPosition, setSummaryEnabled,
+} = await import('./client.tsx')
 
 const hostConfig = {
   asr: { mode: 'toggle' as const, autoSend: false, hotkey: 'Control' },
@@ -72,6 +75,9 @@ const hostConfig = {
 
 beforeEach(() => {
   engineHandles.current = null
+  setSummaryPosition('above')
+  setSummaryEnabled(true)
+  try { localStorage.clear() } catch { /* jsdom storage */ }
   // The config is cached per page load; reset it so each test's fetch stub
   // (and hotkey/basePath) takes effect.
   __resetVoiceConfigCache()
@@ -835,6 +841,32 @@ describe('ReplySummary', () => {
     document.body.innerHTML = ''
   })
 
+  it('can place the summary below the reply body', () => {
+    setSummaryPosition('below')
+    document.body.innerHTML = `
+      <div data-slot="conversation.chat.flow">
+        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
+          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
+        </div>
+        <div data-turn-tail="1"><span id="slot-b"></span></div>
+      </div>`
+    const slot = document.getElementById('slot-b') as HTMLElement
+    render(
+      <ReplySummary
+        messageId="m-below"
+        summary={() => '放在正文下方的摘要。'}
+        text={() => '正文'}
+        readMode={() => 'summary'}
+        setReadMode={vi.fn()}
+        subscribeReadMode={() => () => {}}
+      />,
+      { container: slot },
+    )
+    const body = document.querySelector('p:not(.dshv-summary-text)')?.parentElement as HTMLElement
+    expect(body.lastElementChild).toBe(document.querySelector('.dshv-summary-host'))
+    document.body.innerHTML = ''
+  })
+
   it('keeps at most one card per message across remounts', () => {
     document.body.innerHTML = `
       <div data-slot="conversation.chat.flow">
@@ -872,5 +904,19 @@ describe('ReplySummary', () => {
       />,
     )
     expect(container.textContent).toBe('')
+  })
+})
+
+
+describe('VoiceSettings', () => {
+  it('applies summary visibility, position and read mode immediately', () => {
+    render(<VoiceSettings />)
+    expect(screen.getByText('语音回复')).toBeTruthy()
+    fireEvent.click(screen.getByText('正文下方'))
+    expect(summaryPosition()).toBe('below')
+    fireEvent.click(screen.getByText('关闭'))
+    expect(localStorage.getItem('dsh-voice:summary-enabled')).toBe('0')
+    fireEvent.click(screen.getByText('读全文'))
+    expect(localStorage.getItem('dsh-voice:read-mode')).toBe('full')
   })
 })

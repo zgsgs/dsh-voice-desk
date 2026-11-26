@@ -138,3 +138,10 @@
 - **现象**：同一条记录里出现 4 个摘要，堆在一起。
 - **根因**：定位失败时兜底到最后一条可见 assistant-step 行，旧消息摘要被堆到当前回复；同 messageId 缺去重；历史长回复全部生成摘要。
 - **修复**：删除跨行兜底（找不到就不渲染）；按 messageId 去重；摘要仅展示最新一条 assistant 回复。
+
+### BUG-024 摘要不按条、位置固定且缺少设置页
+
+- **现象**：旧回复没有摘要，只有最新一条显示；摘要位置固定上方；设置里找不到语音回复相关入口。
+- **根因**：desk.18 为压制堆叠加了“仅最新回复”闸门；摘要位置写死在 `insertBefore(firstChild)`；插件没有任何 `settings.section` 注册。
+- **修复**：移除 latest 闸门，按 messageId 各自生成、各自定位（严格匹配自身正文，找不到不渲染）；新增 `summaryPosition`（above/below）与 `summaryEnabled` 持久化状态；新增“语音回复”设置页，提供显示开关、位置切换、默认朗读内容。
+- **回归**：91 例测试（client 54），新增“摘要可放正文下方”“设置页即时生效”用例；`node verify-client.mjs` 断言 4 个注册（含 `settings.section:voice-reply`）。

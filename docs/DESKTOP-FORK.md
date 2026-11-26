@@ -27,6 +27,7 @@
 | 17 | `src/client.tsx` | 新增 `asr.callMode` 通话循环：播放结束/回合结束 → 自动重开麦克风，手动停止即退出 | 免手持连续对话 |
 | 24 | `src/client.tsx` / `src/reply-summary.ts` / `src/index.ts` | 正文上方摘要卡 + 「摘要/全文」朗读切换；`speech.read` 与 `/read-mode` 同步宿主 | 摘要只在音频侧、用户看不到；长回复只能整段听 |
 | 27 | `src/client.tsx` | 摘要严格匹配自身行、同 messageId 去重、仅最新回复展示 | 虚拟化后旧摘要堆到当前记录 |
+| 28 | `src/client.tsx` | 摘要恢复按条显示（撤销仅最新限制），位置上/下可切换；新增 `settings.section` 语音回复设置页 | 旧回复也要有摘要，位置与朗读内容要能配置 |
 | 26 | `src/client.tsx` | 摘要改为正文内强调色段落 + 分隔线；按正文匹配行并插入 markdown body | 面板式卡片位置错乱、挤进动作栏 |
 | 25 | `src/client.tsx` | 录音态停止图标/红色激活态；输入区 Tooltip portal；临时识别写入输入框 | 录音无反馈、提示被裁切、识别结果只在浮层 |
 | 24 | `src/index.ts` | 读全文流式逐句清洗后再入队 | 逐句 delta 直接进 TTS，念出 Markdown 标记 |
