@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.26] — 2026-11-27
+
+### Fixed
+
+- 桌面壳没有 CSS Custom Highlight API 时，朗读高亮改由 `position:fixed` 覆盖层绘制：按当前句的 `Range.getClientRects()` 生成高亮矩形，不修改宿主文本节点。
+- 覆盖层跟随 `requestAnimationFrame` 持续重绘，修掉平滑滚动、布局变化后高亮停留在旧坐标的问题；当前句完全在视口外时自动 `scrollIntoView` 滚到可视区。
+- 播放结束、停止、跳过或断开时清除覆盖层与动画循环，不残留高亮。
+
+### Tests
+
+- 新增覆盖层兜底与离屏自动滚动回归用例，共 86 例；真机 CDP 验证高亮矩形与目标段落对齐，停止后覆盖层清除。
+
 ## [0.8.2-desk.25] — 2026-11-27
 
 ### Changed

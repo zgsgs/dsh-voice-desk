@@ -186,3 +186,10 @@
 - **根因**：摘要与朗读文本同源（`replySummary`），摘要卡与正文都在 `document.body` 内，`findSpokenRange` 命中摘要文本。
 - **修复**：职责拆分，语音插件不再生成/展示摘要，也不再提供读摘要开关；自动朗读与手动朗读统一读清洗后的完整原文，逐句高亮落在正文。摘要插件后续可调用通用 `/speak` 朗读自己的摘要。
 - **回归**：84 例测试全绿；长回复按全文送入 `/speak`，`/read-mode` 与摘要组件已移除。
+
+### BUG-031 桌面壳无 Highlight API，朗读高亮完全不显示
+
+- **现象**：点击朗读后能听到声音，但正文没有任何高亮；`::highlight(dshv-speaking)` 规则存在也不生效。
+- **根因**：DSH 桌面 Electron 中 `CSS.Highlight` 与 `CSS.highlights` 均不存在；旧实现只走 CSS Custom Highlight API，API 缺失时直接返回 false，从未绘制。另有一层问题：当前句在视口外，或平滑滚动后覆盖层坐标陈旧，即使绘制也看不见。
+- **修复**：保留 API 路径，同时新增 `#dshv-speaking-overlay` 固定定位覆盖层，按 `Range.getClientRects()` 绘制矩形；用 `requestAnimationFrame` 跟随滚动与布局变化持续重绘；完全离屏时 `scrollIntoView({block:'center'})`；停止/结束/断开统一清除覆盖层与循环。
+- **回归**：86 例测试全绿，新增 fallback overlay 与离屏滚动用例；真机 CDP 确认 `CSS.Highlight=false` 时覆盖层矩形与目标段落对齐，截图可见蓝色句级高亮，停止后覆盖层为 0。

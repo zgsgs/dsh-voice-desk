@@ -857,6 +857,15 @@ const UI_CSS = `
   background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 30%, transparent);
   color: inherit;
 }
+/* Fallback when the desktop shell lacks CSS.Highlight: a pointer-events:none
+   box over each line rect, no host text nodes touched. */
+.dshv-speaking-rect {
+  position: fixed;
+  pointer-events: none;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 30%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 12%, transparent);
+}
 /* Voice settings tab inside the Plugins settings section. */
 .dshv-settings {
   display: flex; flex-direction: column; gap: 12px;

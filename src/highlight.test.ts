@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, beforeEach } from 'vitest'
+import { describe, expect, it, beforeEach, vi } from 'vitest'
 import {
   buildTextIndex,
   clearSpokenHighlight,
@@ -73,6 +73,49 @@ describe('highlight lifecycle', () => {
   it('reports unsupported without the Custom Highlight API', () => {
     expect(supportsHighlightApi()).toBe(false)
     expect(highlightSpokenText(document.body, '任意')).toBe(false)
+  })
+
+  it('paints a pointer-events:none overlay when the API is unavailable', () => {
+    const desc = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [{ left: 10, top: 20, width: 120, height: 18 }],
+    })
+    try {
+      document.body.innerHTML = '<p>正在朗读这一句。</p>'
+      expect(supportsHighlightApi()).toBe(false)
+      expect(highlightSpokenText(document.body, '正在朗读这一句')).toBe(true)
+      const host = document.getElementById('dshv-speaking-overlay')!
+      expect(host).toBeTruthy()
+      expect(host.querySelectorAll('.dshv-speaking-rect')).toHaveLength(1)
+      clearSpokenHighlight()
+      expect(document.getElementById('dshv-speaking-overlay')).toBeNull()
+    } finally {
+      if (desc) Object.defineProperty(Range.prototype, 'getClientRects', desc)
+      else delete (Range.prototype as any).getClientRects
+    }
+  })
+
+  it('scrolls a fully off-screen sentence into view', () => {
+    const rectDesc = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    const scrollDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+    const scroll = vi.fn()
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [{ left: 10, top: -500, bottom: -482, width: 120, height: 18, right: 130 }],
+    })
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+    try {
+      document.body.innerHTML = '<p>这句在屏幕外。</p>'
+      expect(highlightSpokenText(document.body, '这句在屏幕外')).toBe(true)
+      expect(scroll).toHaveBeenCalledWith({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+      clearSpokenHighlight()
+    } finally {
+      if (rectDesc) Object.defineProperty(Range.prototype, 'getClientRects', rectDesc)
+      else delete (Range.prototype as any).getClientRects
+      if (scrollDesc) Object.defineProperty(Element.prototype, 'scrollIntoView', scrollDesc)
+      else delete (Element.prototype as any).scrollIntoView
+    }
   })
 
   it('sets and clears a named highlight when the API exists', () => {

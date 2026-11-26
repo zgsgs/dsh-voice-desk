@@ -111,20 +111,155 @@ export function supportsHighlightApi(): boolean {
   return typeof css.Highlight === 'function' && css.highlights instanceof Map
 }
 
-/**
- * Paint `text` inside `root`. Returns false when the API is unavailable or the
- * sentence cannot be located (cleaned/paraphrased text, collapsed block).
+/* --- fallback overlay ------------------------------------------------------
+ * The DSH desktop shell's Electron build does not expose CSS.Highlight /
+ * CSS.highlights, even though the ::highlight rule parses. Painting a Range
+ * therefore does nothing there. The fallback draws fixed rectangles over the
+ * Range's client rects in a pointer-events:none layer: the host text nodes
+ * stay untouched, and the boxes can be repositioned when the transcript
+ * scrolls.
  */
-export function highlightSpokenText(root: Node, text: string): boolean {
-  if (!supportsHighlightApi()) return false
-  const range = findSpokenRange(root, text)
-  if (range === null) return false
-  const css = CSS as unknown as HighlightApi
-  css.highlights!.set(HIGHLIGHT_NAME, new (css.Highlight as HighlightCtor)(range))
+const OVERLAY_ID = 'dshv-speaking-overlay'
+let overlayRange: Range | null = null
+let overlayListening = false
+let overlayRaf: number | null = null
+
+function speakOverlayHost(doc: Document): HTMLElement {
+  let host = doc.getElementById(OVERLAY_ID)
+  if (host === null) {
+    host = doc.createElement('div')
+    host.id = OVERLAY_ID
+    host.setAttribute('data-dshv', 'speaking-overlay')
+    host.style.cssText =
+      'position:fixed;inset:0;pointer-events:none;z-index:9998;overflow:hidden;contain:layout style;'
+    doc.body.appendChild(host)
+  }
+  return host
+}
+
+function drawOverlayRects(host: HTMLElement, range: Range): boolean {
+  const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : null
+  if (rects === null || rects.length === 0) return false
+  const doc = host.ownerDocument
+  const nodes: HTMLElement[] = []
+  for (let i = 0; i < rects.length; i += 1) {
+    const rect = rects[i]
+    if (rect.width < 1 || rect.height < 1) continue
+    const box = doc.createElement('div')
+    box.className = 'dshv-speaking-rect'
+    box.setAttribute('data-dshv', 'speaking-rect')
+    box.style.left = `${rect.left}px`
+    box.style.top = `${rect.top}px`
+    box.style.width = `${rect.width}px`
+    box.style.height = `${rect.height}px`
+    nodes.push(box)
+  }
+  if (nodes.length === 0) return false
+  host.replaceChildren(...nodes)
   return true
 }
 
+function overlayTick(): void {
+  overlayRaf = null
+  if (overlayRange === null) return
+  redrawOverlay()
+  scheduleOverlayLoop()
+}
+
+function scheduleOverlayLoop(): void {
+  if (overlayRaf !== null) return
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return
+  overlayRaf = window.requestAnimationFrame(overlayTick)
+}
+
+function redrawOverlay(): void {
+  if (overlayRange === null) return
+  const doc = overlayRange.startContainer.ownerDocument
+  if (doc === null) return
+  const host = doc.getElementById(OVERLAY_ID)
+  if (host === null) return
+  if (!drawOverlayRects(host, overlayRange)) host.replaceChildren()
+}
+
+function clearOverlay(): void {
+  overlayRange = null
+  if (overlayRaf !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(overlayRaf)
+  }
+  overlayRaf = null
+  if (typeof document !== 'undefined') document.getElementById(OVERLAY_ID)?.remove()
+  if (overlayListening && typeof window !== 'undefined') {
+    window.removeEventListener('scroll', redrawOverlay, true)
+    window.removeEventListener('resize', redrawOverlay)
+    overlayListening = false
+  }
+}
+
+function rangeVisible(range: Range): boolean {
+  if (typeof window === 'undefined' || typeof range.getClientRects !== 'function') return true
+  const rects = range.getClientRects()
+  for (let i = 0; i < rects.length; i += 1) {
+    const r = rects[i]
+    if (r.width > 0 && r.height > 0
+      && r.bottom > 0 && r.top < window.innerHeight
+      && r.right > 0 && r.left < window.innerWidth) return true
+  }
+  return false
+}
+
+/** Keep the spoken sentence in view; only scroll when it is fully off-screen. */
+function revealRange(range: Range): void {
+  if (rangeVisible(range)) return
+  const start = range.startContainer
+  const el = start.nodeType === 1 ? start as Element : start.parentElement
+  if (el === null || typeof el.scrollIntoView !== 'function') return
+  try {
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+  } catch {
+    try { el.scrollIntoView() } catch { /* jsdom / detached node */ }
+  }
+}
+
+function paintOverlay(range: Range): boolean {
+  const doc = range.startContainer.ownerDocument
+  if (doc === null || doc.body === null) return false
+  const host = speakOverlayHost(doc)
+  if (!drawOverlayRects(host, range)) {
+    host.remove()
+    return false
+  }
+  overlayRange = range
+  if (!overlayListening && typeof window !== 'undefined') {
+    window.addEventListener('scroll', redrawOverlay, true)
+    window.addEventListener('resize', redrawOverlay)
+    overlayListening = true
+  }
+  scheduleOverlayLoop()
+  return true
+}
+
+/**
+ * Paint `text` inside `root`. Uses the CSS Custom Highlight API when the shell
+ * supports it, otherwise the overlay fallback. Returns false only when the
+ * sentence cannot be located (cleaned/paraphrased text, collapsed block).
+ */
+export function highlightSpokenText(root: Node, text: string): boolean {
+  const range = findSpokenRange(root, text)
+  if (range === null) return false
+  if (supportsHighlightApi()) {
+    clearOverlay()
+    const css = CSS as unknown as HighlightApi
+    css.highlights!.set(HIGHLIGHT_NAME, new (css.Highlight as HighlightCtor)(range))
+    revealRange(range)
+    return true
+  }
+  const painted = paintOverlay(range)
+  if (painted) revealRange(range)
+  return painted
+}
+
 export function clearSpokenHighlight(): void {
+  clearOverlay()
   if (!supportsHighlightApi()) return
   ;(CSS as unknown as HighlightApi).highlights!.delete(HIGHLIGHT_NAME)
 }
