@@ -911,7 +911,7 @@ describe('ReplySummary', () => {
 describe('VoiceSettings', () => {
   it('applies summary visibility, position and read mode immediately', () => {
     render(<VoiceSettings />)
-    expect(screen.getByText('语音回复')).toBeTruthy()
+    expect(document.querySelector('.dshv-settings[aria-label="语音回复"]')).toBeTruthy()
     fireEvent.click(screen.getByText('正文下方'))
     expect(summaryPosition()).toBe('below')
     fireEvent.click(screen.getByText('关闭'))

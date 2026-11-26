@@ -145,3 +145,10 @@
 - **根因**：desk.18 为压制堆叠加了“仅最新回复”闸门；摘要位置写死在 `insertBefore(firstChild)`；插件没有任何 `settings.section` 注册。
 - **修复**：移除 latest 闸门，按 messageId 各自生成、各自定位（严格匹配自身正文，找不到不渲染）；新增 `summaryPosition`（above/below）与 `summaryEnabled` 持久化状态；新增“语音回复”设置页，提供显示开关、位置切换、默认朗读内容。
 - **回归**：91 例测试（client 54），新增“摘要可放正文下方”“设置页即时生效”用例；`node verify-client.mjs` 断言 4 个注册（含 `settings.section:voice-reply`）。
+
+### BUG-025 语音回复设置独立成页，未融合进插件面板
+
+- **现象**：设置侧栏多出一个独立「语音回复」页，插件设置分散成多个面板。
+- **调查**：DS Bot 是接管 `sidebar.settings` 整个设置壳并自建子页，同时把单行开关注入 `settings.general.item`；它不是把面板塞进官方页面。普通插件官方推荐的合并点是 `settings.plugins.tab`，挂在「插件」设置页内。
+- **修复**：撤销 `settings.section:voice-reply`，注册 `settings.plugins.tab:voice-reply`；内容改为说明 + 单张设置卡，去掉页内大标题。
+- **回归**：91 例测试全绿；`node verify-client.mjs` 断言注册为 `settings.plugins.tab:voice-reply`，共 4 个注册。

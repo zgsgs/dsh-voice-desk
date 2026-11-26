@@ -398,14 +398,13 @@ export function apply(ctx: any): void {
     ),
   )
 
-  ctx.slots.inject('settings.section', () =>
+  ctx.slots.inject('settings.plugins.tab', () =>
     ctx.slots.register(
       {
-        name: 'settings.section',
+        name: 'settings.plugins.tab',
         id: 'voice-reply',
-        order: 60,
+        order: 40,
         label: () => '语音回复',
-        inject: () => ({}),
       },
       VoiceSettings,
     ),
@@ -897,10 +896,10 @@ export function VoiceSettings(): React.ReactElement {
   }, [])
   return (
     <section className="dshv-settings" aria-label="语音回复">
-      <h2>语音回复</h2>
       <p className="dshv-settings-desc">
-        每条回复都可以配一段陈述性摘要；朗读时可以选择只读摘要或读全文。修改会立即对所有回复生效。
+        每条长回复都可以配一段陈述性摘要；朗读时可选择只读摘要或读全文。修改立即生效。
       </p>
+      <div className="dshv-settings-card">
       <div className="dshv-setting">
         <div>
           <div className="dshv-setting-label">回复摘要</div>
@@ -936,6 +935,7 @@ export function VoiceSettings(): React.ReactElement {
           <button type="button" className="dshv-opt" data-active={mode === 'full' ? 'true' : undefined}
             aria-pressed={mode === 'full'} onClick={() => setReadMode('full')}>读全文</button>
         </div>
+      </div>
       </div>
     </section>
   )
@@ -1150,21 +1150,25 @@ const UI_CSS = `
   border-top: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.3));
 }
 
-/* Voice settings page (settings.section). */
+/* Voice settings tab inside the Plugins settings section. */
 .dshv-settings {
   display: flex; flex-direction: column; gap: 12px;
-  box-sizing: border-box; max-width: 720px; padding: 0 0 32px;
+  box-sizing: border-box; max-width: 760px; padding: 12px 0 28px;
   color: var(--dsw-alias-label-primary, #24292f);
 }
-.dshv-settings h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500 }
-.dshv-settings-desc { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-tertiary, #8b949e) }
+.dshv-settings-desc { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-tertiary, #8b949e) }
+.dshv-settings-card {
+  padding: 0 16px;
+  border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1, transparent);
+}
 .dshv-setting {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 24px;
-  padding: 16px 0;
-  margin-top: 4px;
+  padding: 14px 0;
   border-top: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.24));
 }
-.dshv-setting:last-child { border-bottom: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.24)) }
+.dshv-setting:first-child { border-top: 0 }
 .dshv-setting-label { font-size: 14px; line-height: 22px; font-weight: 500 }
 .dshv-setting-hint { margin-top: 3px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, #8b949e); max-width: 420px }
 .dshv-opts { display: inline-flex; align-items: center; padding: 2px; gap: 2px; flex: none; border-radius: 8px; background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08)) }
