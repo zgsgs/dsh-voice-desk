@@ -1,5 +1,5 @@
 // Speech shaping unit test: Markdown cleanup + long-reply compression.
-import { cleanForSpeech, summarizeForSpeech, speechForReply, tableToSpeech } from '../lib/speech.js'
+import { cleanForSpeech, speechForReply, tableToSpeech } from '../lib/speech.js'
 
 let failures = 0
 function assert(cond, label, extra) {
@@ -56,35 +56,30 @@ function assert(cond, label, extra) {
 // 7. short replies are spoken verbatim after cleaning
 {
   const raw = '任务已完成。'
-  assert(speechForReply(raw, { mode: 'summary' }) === '任务已完成。', 'short reply untouched')
+  assert(speechForReply(raw) === '任务已完成。', 'short reply untouched')
 }
 
-// 8. long reply is compressed to the conclusion, filler dropped
+// 8. long replies are read in full, never compressed
 {
   const long = [
     '好的，我来帮你处理一下这个问题。',
     '首先我检查了配置文件，发现路径写错了，已经改正。',
-    '另外顺便说一句，这个项目的历史挺长的，之前还有几次类似的改动。',
-    '所以整体来看，改动集中在配置层，风险很小，不需要额外处理。',
     '最后，任务已完成，所有测试通过，共 12 个用例。',
-    '希望这些对你有帮助，如果还需要我做什么随时告诉我。',
   ].join('\n')
-  const out = summarizeForSpeech(cleanForSpeech(long), { maxChars: 180, maxSentences: 3 })
-  assert(out.includes('已完成') || out.includes('测试通过'), 'conclusion kept', out)
-  assert(!out.startsWith('好的'), 'greeting dropped', out)
-  assert(!out.includes('希望这些对你有帮助'), 'trailing offer dropped', out)
-  assert(out.length <= 181, 'length capped', String(out.length))
+  const out = speechForReply(long)
+  assert(out.includes('好的') && out.includes('最后') && out.includes('12 个用例'), 'full text kept', out)
+  assert(out.length >= 60, 'nothing was compressed away', String(out.length))
 }
 
-// 9. streaming mode returns cleaned full text, no compression
+// 9. deprecated mode is ignored
 {
-  const out = speechForReply('**A** 和 **B**', { mode: 'stream' })
-  assert(out === 'A 和 B', 'stream mode only cleans', out)
+  const out = speechForReply('**A** 和 **B**', { mode: 'summary' })
+  assert(out === 'A 和 B', 'mode no longer compresses', out)
 }
 
 // 10. clean can be disabled
 {
-  const out = speechForReply('**A**', { mode: 'stream', clean: false })
+  const out = speechForReply('**A**', { clean: false })
   assert(out === '**A**', 'clean=false keeps markdown', out)
 }
 

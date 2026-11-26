@@ -134,12 +134,10 @@ export const Config: z<Config> = z.object({
   speech: z
     .object({
       clean: z.boolean().default(true),
-      // Deprecated; kept so existing profiles still load.
-      mode: z.union([z.const('stream'), z.const('summary')]).default('summary'),
-      read: z.union([z.const('summary'), z.const('full')]).default('summary'),
-      maxChars: z.number().min(40).max(600).default(180),
-      maxSentences: z.number().min(1).max(6).default(3),
-      summarizeThreshold: z.number().min(20).max(400).default(80),
+      // Deprecated; kept so existing profiles still load. Both are ignored:
+      // dsh-voice always speaks the cleaned full reply.
+      mode: z.union([z.const('stream'), z.const('summary')]).default('stream'),
+      read: z.union([z.const('summary'), z.const('full')]).default('full'),
       english: z.union([z.const('read'), z.const('skip')]).default('read'),
     })
     .default({}),
@@ -155,16 +153,10 @@ export function apply(ctx: Context, config: Config): void {
   // defaults instead of crashing the tap.
   const speech: Required<SpeechOptions> = config.speech ?? {
     clean: true,
-    mode: 'summary',
-    read: 'summary',
-    maxChars: 180,
-    maxSentences: 3,
-    summarizeThreshold: 80,
+    mode: 'stream',
+    read: 'full',
     english: 'read',
   }
-  // Runtime choice shared by auto and manual playback; the client flips it
-  // through /read-mode so both halves agree without writing the config file.
-  let readMode: 'summary' | 'full' = speech.read ?? 'summary'
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {
       try {
@@ -177,7 +169,6 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => unsubscribe)
 
   // --- llm/stream lossless tap: segment and enqueue, never block the model. ---
-  const sessionSegmenters = new Map<string, SentenceSegmenter>()
   /**
    * Request objects already tapped (belt only: never tap one object twice).
    *
@@ -202,7 +193,7 @@ export function apply(ctx: Context, config: Config): void {
     // Manual reply mode: the host stays silent; the client replays a chosen
     // message through /speak instead.
     if ((config.reply?.mode ?? 'auto') === 'manual') return next()
-    return tapStream(sessionId, next(), queue, sessionSegmenters, speech, readMode)
+    return tapStream(sessionId, next(), queue, speech)
   })
 
   // --- HTTP surface: SSE stream, cancel, and the wiring ping. ---
@@ -262,7 +253,7 @@ export function apply(ctx: Context, config: Config): void {
             res.end(JSON.stringify({ error: 'sessionId and text are required' }))
             return
           }
-          const speechText = speechForReply(text.slice(0, 20_000), {...speech, mode: 'stream'})
+          const speechText = speechForReply(text.slice(0, 20_000), speech)
           if (speechText) {
             const { sentences, tail } = splitSentences(speechText)
             for (const piece of [...sentences, tail]) {
@@ -310,37 +301,10 @@ export function apply(ctx: Context, config: Config): void {
     res.end(JSON.stringify({
       asr: config.asr,
       reply: config.reply ?? { mode: 'auto' },
-      speech: { ...speech, read: readMode },
+      speech: { ...speech },
       basePath: base,
     }))
   }
-  // Flip what auto/manual playback reads. The choice is runtime state, not a
-  // config-file write: an unconfigured plugin still respects the switch, and
-  // a restart falls back to `speech.read`.
-  ctx.effect(() =>
-    ctx.webServer.register({
-      kind: 'exact',
-      path: `${base}/read-mode`,
-      handler: (req, res) => {
-        let body = ''
-        req.on('data', (c) => {
-          body += c
-        })
-        req.on('end', () => {
-          try {
-            const parsed = JSON.parse(body || '{}') as { mode?: unknown }
-            if (parsed.mode === 'summary' || parsed.mode === 'full') readMode = parsed.mode
-          } catch {
-            // malformed body: keep the current choice
-          }
-          res.statusCode = 200
-          res.setHeader('content-type', 'application/json')
-          res.end(JSON.stringify({ read: readMode }))
-        })
-      },
-    }),
-  )
-
   // Serve /config on the configured base AND on the fixed bootstrap path,
   // so a client that does not know a custom basePath can still discover it.
   for (const prefix of new Set([base, BOOTSTRAP_BASE])) {
@@ -697,29 +661,20 @@ function forwardedVia(options: GenerateOptions): string | undefined {
   return typeof via === 'string' && via.length > 0 ? via : undefined
 }
 
-const MAX_SUMMARY_INPUT = 50_000
-
 async function* tapStream(
   sessionId: string,
   inner: AsyncIterable<StreamChunk>,
   queue: TtsQueue,
-  sessionSegmenters: Map<string, SentenceSegmenter>,
   speech: SpeechOptions,
-  readMode: 'summary' | 'full',
 ): AsyncIterable<StreamChunk> {
-  const summaryMode = readMode === 'summary'
-  // Summary mode buffers the whole turn: speaking a compressed version only
-  // makes sense once the conclusion exists. Stream mode keeps the old
-  // sentence-by-sentence behaviour.
-  const segmenter = summaryMode ? null : new SentenceSegmenter()
-  if (segmenter) sessionSegmenters.set(sessionId, segmenter)
-  let raw = ''
+  // Always stream the cleaned full reply sentence by sentence. There is no
+  // summary branch: summary generation/reading belongs to a separate plugin.
+  const segmenter = new SentenceSegmenter()
   let flushed = false
   let completed = false
   let finishReason: unknown = null
-  // Streaming mode hands sentences over as they arrive, but they still go
-  // through the speech cleaner: reading raw deltas aloud would pronounce
-  // Markdown markers, URLs and code fences literally.
+  // Deltas still go through the speech cleaner: reading raw text aloud would
+  // pronounce Markdown markers, URLs and code fences literally.
   const speakPiece = (piece: string): void => {
     const t = speechForReply(piece, { ...speech, mode: 'stream' }).trim()
     if (t) queue.enqueue(sessionId, t)
@@ -727,26 +682,12 @@ async function* tapStream(
   const flushOnce = (): void => {
     if (flushed) return
     flushed = true
-    if (segmenter) {
-      for (const s of segmenter.flush()) speakPiece(s)
-      return
-    }
-    const speechText = speechForReply(raw.slice(0, MAX_SUMMARY_INPUT), speech)
-    if (!speechText) return
-    const { sentences, tail } = splitSentences(speechText)
-    for (const s of [...sentences, tail]) {
-      const t = s.trim()
-      if (t) queue.enqueue(sessionId, t)
-    }
+    for (const s of segmenter.flush()) speakPiece(s)
   }
   try {
     for await (const chunk of inner) {
       if (chunk.type === 'text-delta' && chunk.text) {
-        if (segmenter) {
-          for (const s of segmenter.feed(chunk.text)) speakPiece(s)
-        } else if (raw.length < MAX_SUMMARY_INPUT) {
-          raw += chunk.text
-        }
+        for (const s of segmenter.feed(chunk.text)) speakPiece(s)
       }
       if (chunk.type === 'finish') finishReason = chunk.reason
       yield chunk
@@ -762,6 +703,5 @@ async function* tapStream(
       typeof finishReason === 'object' &&
       (finishReason as { kind?: unknown }).kind === 'aborted'
     if (completed && !aborted) flushOnce()
-    sessionSegmenters.delete(sessionId)
   }
 }

@@ -1,11 +1,8 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { IconMicrophoneOutlineRegular, IconStopFillRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { clearSpokenHighlight, highlightSpokenText, normalizeForMatch } from './highlight.ts'
 import { assistantText } from './message-text.ts'
-import { replySummary } from './reply-summary.ts'
-import type { SpeechOptions } from './speech.ts'
 import {
   createAsrEngine,
   type AsrConfig,
@@ -53,114 +50,10 @@ interface HostConfig {
   }
   /** auto: every reply is spoken; manual: only the per-message play icon. */
   reply?: { mode: 'auto' | 'manual' }
-  /** Read content choice and its limits (host-normalized). */
-  speech?: SpeechOptions & { read?: ReadMode }
   basePath: string
 }
 
-export type ReadMode = 'summary' | 'full'
-
-const READ_MODE_KEY = 'dsh-voice:read-mode'
 let cachedConfig: HostConfig | null = null
-let readModeOverride: ReadMode | null = null
-const readModeListeners = new Set<() => void>()
-
-function readStoredMode(): ReadMode | null {
-  try {
-    const value = localStorage.getItem(READ_MODE_KEY)
-    return value === 'summary' || value === 'full' ? value : null
-  } catch {
-    return null
-  }
-}
-
-/** Current read content: runtime choice, persisted choice, host config, summary. */
-export function readMode(): ReadMode {
-  if (readModeOverride !== null) return readModeOverride
-  const stored = readStoredMode()
-  if (stored !== null) return stored
-  const fromConfig = cachedConfig?.speech?.read
-  if (fromConfig === 'summary' || fromConfig === 'full') return fromConfig
-  return 'summary'
-}
-
-export function subscribeReadMode(fn: () => void): () => void {
-  readModeListeners.add(fn)
-  return () => readModeListeners.delete(fn)
-}
-
-function emitReadMode(): void {
-  for (const fn of readModeListeners) fn()
-}
-
-/** Flip the mode locally, persist it, and tell the host so auto reads match. */
-export function setReadMode(mode: ReadMode): void {
-  if (mode === readMode()) return
-  readModeOverride = mode
-  try {
-    localStorage.setItem(READ_MODE_KEY, mode)
-  } catch {
-    // Private mode / disabled storage: the runtime choice still applies.
-  }
-  if (cachedConfig !== null) cachedConfig.speech = { ...cachedConfig.speech, read: mode }
-  emitReadMode()
-  void loadConfig()
-    .then(() => fetch(apiUrl('/read-mode'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mode }),
-    }))
-    .catch(() => undefined)
-}
-
-export type SummaryPosition = 'above' | 'below'
-
-const SUMMARY_POS_KEY = 'dsh-voice:summary-position'
-const SUMMARY_ON_KEY = 'dsh-voice:summary-enabled'
-let summaryPosOverride: SummaryPosition | null = null
-let summaryOnOverride: boolean | null = null
-const summaryListeners = new Set<() => void>()
-
-/** Where the per-reply summary sits relative to the reply body. */
-export function summaryPosition(): SummaryPosition {
-  if (summaryPosOverride !== null) return summaryPosOverride
-  try {
-    return localStorage.getItem(SUMMARY_POS_KEY) === 'below' ? 'below' : 'above'
-  } catch {
-    return 'above'
-  }
-}
-
-/** Whether replies get a summary at all. */
-export function summaryEnabled(): boolean {
-  if (summaryOnOverride !== null) return summaryOnOverride
-  try {
-    return localStorage.getItem(SUMMARY_ON_KEY) !== '0'
-  } catch {
-    return true
-  }
-}
-
-export function subscribeSummarySettings(fn: () => void): () => void {
-  summaryListeners.add(fn)
-  return () => summaryListeners.delete(fn)
-}
-
-function emitSummarySettings(): void {
-  for (const fn of summaryListeners) fn()
-}
-
-export function setSummaryPosition(pos: SummaryPosition): void {
-  summaryPosOverride = pos
-  try { localStorage.setItem(SUMMARY_POS_KEY, pos) } catch { /* storage off */ }
-  emitSummarySettings()
-}
-
-export function setSummaryEnabled(on: boolean): void {
-  summaryOnOverride = on
-  try { localStorage.setItem(SUMMARY_ON_KEY, on ? '1' : '0') } catch { /* storage off */ }
-  emitSummarySettings()
-}
 
 /* --- composer shortcuts ---------------------------------------------------
  * Two gestures, both rebindable in the settings tab. Kept in localStorage
@@ -280,7 +173,6 @@ export function __clearFrameClaims(): void {
 export function __resetVoiceConfigCache(): void {
   configPromise = null
   cachedConfig = null
-  readModeOverride = null
   apiBase = BOOTSTRAP_BASE
 }
 
@@ -343,17 +235,6 @@ export function apply(ctx: any): void {
   const messageText = (sessionId: string, messageId: string): string =>
     messageTexts(sessionId).find((m) => m.messageId === messageId)?.text ?? ''
 
-  /** The card paragraph for this reply ('' when the reply is short). */
-  const summaryOf = (sessionId: string, messageId: string): string =>
-    replySummary(messageText(sessionId, messageId), cachedConfig?.speech ?? {})
-
-  /** What the speaker button should read, honouring the summary/full switch. */
-  const readableText = (sessionId: string, messageId: string): string => {
-    const full = messageText(sessionId, messageId)
-    if (full === '') return ''
-    if (readMode() === 'full') return full
-    return summaryOf(sessionId, messageId) || full
-  }
 
   /** Which message a spoken sentence belongs to (newest match wins). */
   const matchMessage = (sessionId: string, caption: string): string | null => {
@@ -394,7 +275,7 @@ export function apply(ctx: any): void {
     }
     // Starting another message stops whatever is being read right now.
     if (playingRefGlobal) engine.skip()
-    const text = readableText(sessionId, messageId)
+    const text = messageText(sessionId, messageId)
     if (text === '') return
     __clearFrameClaims()
     pinnedReply = { sessionId, messageId }
@@ -436,30 +317,9 @@ export function apply(ctx: any): void {
           speak: (messageId: string) => toggleReplay(sessionId, messageId),
           isSpeaking: (messageId: string) => isSpeaking(sessionId, messageId),
           subscribeReplay,
-          readMode,
-          hasSummary: (messageId: string) => summaryOf(sessionId, messageId) !== '',
-          subscribeReadMode,
         }),
       },
       ReplayButton,
-    ),
-  )
-
-  ctx.slots.inject('conversation.chat.assistant-actions', () =>
-    ctx.slots.register(
-      {
-        name: 'conversation.chat.assistant-actions',
-        id: 'voice-summary',
-        order: 10,
-        inject: (sessionId: string): SummaryInjected => ({
-          summary: (messageId: string) => summaryOf(sessionId, messageId),
-          text: (messageId: string) => messageText(sessionId, messageId),
-          readMode,
-          setReadMode,
-          subscribeReadMode,
-        }),
-      },
-      ReplySummary,
     ),
   )
 
@@ -746,224 +606,21 @@ export interface ReplayInjected {
   speak(messageId: string): void
   isSpeaking(messageId: string): boolean
   subscribeReplay(fn: () => void): () => void
-  readMode(): ReadMode
-  hasSummary(messageId: string): boolean
-  subscribeReadMode(fn: () => void): () => void
 }
 
 interface ReplayProps extends ReplayInjected {
   messageId: string
 }
 
-export interface SummaryInjected {
-  summary(messageId: string): string
-  /** Full reply text, used to find the matching flow row in the DOM. */
-  text(messageId: string): string
-  readMode(): ReadMode
-  setReadMode(mode: ReadMode): void
-  subscribeReadMode(fn: () => void): () => void
-}
-
-interface SummaryProps extends SummaryInjected {
-  messageId: string
-}
-
-/** Card shown above an assistant reply, with the summary/full read switch. */
-export function ReplySummary({ messageId, summary, text: fullText, readMode, setReadMode, subscribeReadMode }: SummaryProps): React.ReactElement | null {
-  const [enabled, setEnabled] = useState(() => summaryEnabled())
-  const [position, setPosition] = useState<SummaryPosition>(() => summaryPosition())
-  useEffect(() => {
-    const sync = (): void => {
-      setEnabled(summaryEnabled())
-      setPosition(summaryPosition())
-    }
-    sync()
-    return subscribeSummarySettings(sync)
-  }, [])
-  const text = summary(messageId)
-  if (!enabled || text === '') return null
-  return (
-    <SummaryCard
-      messageId={messageId}
-      text={text}
-      fullText={fullText(messageId)}
-      position={position}
-      readMode={readMode}
-      setReadMode={setReadMode}
-      subscribeReadMode={subscribeReadMode}
-    />
-  )
-}
-
-function SummaryCard({
-  messageId, text, fullText, position, readMode, setReadMode, subscribeReadMode,
-}: {
-  messageId: string
-  text: string
-  fullText: string
-  position: SummaryPosition
-  readMode: SummaryInjected['readMode']
-  setReadMode: SummaryInjected['setReadMode']
-  subscribeReadMode: SummaryInjected['subscribeReadMode']
-}): React.ReactElement {
-  const anchorRef = useRef<HTMLSpanElement>(null)
-  const [host, setHost] = useState<HTMLElement | null>(null)
-  const [mode, setMode] = useState<ReadMode>(() => readMode())
-  useEffect(() => {
-    const sync = (): void => setMode(readMode())
-    sync()
-    return subscribeReadMode(sync)
-  }, [readMode, subscribeReadMode])
-
-  useEffect(() => {
-    const anchor = anchorRef.current
-    if (anchor === null) return
-    const card = document.createElement('div')
-    card.className = 'dshv-summary-host'
-    card.setAttribute('data-dshv-summary-for', messageId)
-    let observer: MutationObserver | null = null
-
-    const place = (): boolean => {
-      // Find the flow row that actually holds this reply, rather than trusting
-      // "the row before the turn tail": a turn can end with tool/process rows,
-      // and folded reasoning groups push the answer away from the tail.
-      const flow = anchor.closest('[data-slot="conversation.chat.flow"]')
-        ?? document.querySelector('[data-slot="conversation.chat.flow"]')
-      if (flow === null) return false
-      const needle = normalizeForMatch(fullText).slice(-48)
-      const rows = Array.from(flow.querySelectorAll<HTMLElement>('[data-chat-flow-kind="assistant-step"]'))
-        .filter((row) => !row.hasAttribute('hidden') && row.offsetParent !== null)
-      let content: HTMLElement | null = null
-      if (needle !== '') {
-        for (const row of rows) {
-          if (normalizeForMatch(row.textContent ?? '').includes(needle)) {
-            content = row
-            break
-          }
-        }
-      }
-      // Never fall back to "the last visible row": when old rows are
-      // virtualized away that would stack several messages' summaries onto the
-      // current reply. Only the row that actually contains this reply may host it.
-      if (content === null) {
-        let previous = anchor.closest('[data-turn-tail]')?.previousElementSibling as HTMLElement | null
-        while (previous !== null && !previous.hasAttribute('data-chat-flow-key')) {
-          previous = previous.previousElementSibling as HTMLElement | null
-        }
-        if (previous !== null && needle !== ''
-          && normalizeForMatch(previous.textContent ?? '').includes(needle)) content = previous
-      }
-      if (content === null) return false
-      // One message owns at most one summary card, even across remounts.
-      for (const existing of document.querySelectorAll('.dshv-summary-host')) {
-        if (existing !== card && existing.getAttribute('data-dshv-summary-for') === messageId) existing.remove()
-      }
-      // The markdown column is root > body; inserting there keeps the card in
-      // the same flex column as the paragraphs, so it reads as part of the
-      // reply instead of a floating panel beside it.
-      const nodeSlot = content.querySelector('[data-slot="conversation.chat.node"]')
-      const body = nodeSlot?.firstElementChild?.firstElementChild
-      const target = body !== null && body !== undefined && body.childElementCount > 0 ? body : content
-      if (position === 'below') target.appendChild(card)
-      else target.insertBefore(card, target.firstChild)
-      if (observer === null) {
-        observer = new MutationObserver(() => {
-          if (!card.isConnected) place()
-        })
-        observer.observe(target, { childList: true })
-      }
-      return true
-    }
-
-    let retry: MutationObserver | null = null
-    if (place()) {
-      setHost(card)
-    } else {
-      // The flow may still be mounting (streaming/paging). Retry briefly
-      // instead of falling back to an inline card squeezed into the action row.
-      setHost(null)
-      retry = new MutationObserver(() => {
-        if (card.isConnected) return
-        if (place()) {
-          setHost(card)
-          retry?.disconnect()
-          retry = null
-        }
-      })
-      retry.observe(document.body, { childList: true, subtree: true })
-      window.setTimeout(() => {
-        retry?.disconnect()
-        retry = null
-      }, 5000)
-    }
-    return () => {
-      observer?.disconnect()
-      retry?.disconnect()
-      card.remove()
-    }
-  }, [messageId, position])
-
-  const card = (
-    <div className="dshv-summary" data-position={position} data-read-mode={mode} data-dshv-summary-for={messageId}>
-      <div className="dshv-summary-head">
-        <span className="dshv-summary-kicker">摘要</span>
-        <Tooltip label="选择只读摘要还是完整回复" side="top" portal>
-          <span className="dshv-tip-anchor">
-            <div className="dshv-summary-modes" role="group" aria-label="朗读内容">
-              <button
-                type="button"
-                className="dshv-summary-mode"
-                data-active={mode === 'summary' ? 'true' : undefined}
-                aria-pressed={mode === 'summary'}
-                onClick={() => setReadMode('summary')}
-              >
-                读摘要
-              </button>
-              <button
-                type="button"
-                className="dshv-summary-mode"
-                data-active={mode === 'full' ? 'true' : undefined}
-                aria-pressed={mode === 'full'}
-                onClick={() => setReadMode('full')}
-              >
-                读全文
-              </button>
-            </div>
-          </span>
-        </Tooltip>
-      </div>
-      <p className="dshv-summary-text">{text}</p>
-    </div>
-  )
-
-  return (
-    <>
-      <span ref={anchorRef} className="dshv-summary-anchor" aria-hidden="true" />
-      {host === null ? null : createPortal(card, host)}
-    </>
-  )
-}
-
-/** Settings page: summary placement and what the speaker button reads. */
+/** Settings page: this plugin's own voice-input shortcuts. */
 export function VoiceSettings(): React.ReactElement {
-  const [enabled, setEnabledState] = useState(() => summaryEnabled())
-  const [position, setPositionState] = useState<SummaryPosition>(() => summaryPosition())
-  const [mode, setModeState] = useState<ReadMode>(() => readMode())
   const [keys, setKeysState] = useState<ShortcutSettings>(() => shortcutSettings())
   const [capturing, setCapturing] = useState<keyof ShortcutSettings | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
   useEffect(() => {
-    const sync = (): void => {
-      setEnabledState(summaryEnabled())
-      setPositionState(summaryPosition())
-      setModeState(readMode())
-      setKeysState(shortcutSettings())
-    }
+    const sync = (): void => setKeysState(shortcutSettings())
     sync()
-    const offSummary = subscribeSummarySettings(sync)
-    const offRead = subscribeReadMode(sync)
-    const offKeys = subscribeShortcuts(sync)
-    return () => { offSummary(); offRead(); offKeys() }
+    return subscribeShortcuts(sync)
   }, [])
 
   // Capture the next physical key while a row is armed. Capture phase keeps
@@ -997,45 +654,9 @@ export function VoiceSettings(): React.ReactElement {
   return (
     <section className="dshv-settings" aria-label="语音回复">
       <p className="dshv-settings-desc">
-        每条长回复都可以配一段陈述性摘要；朗读时可选择只读摘要或读全文。修改立即生效。
+        语音回复负责听写与朗读完整原文；摘要展示、摘要生成和摘要朗读由独立插件负责。修改立即生效。
       </p>
       <div className="dshv-settings-card">
-      <div className="dshv-setting">
-        <div>
-          <div className="dshv-setting-label">回复摘要</div>
-          <div className="dshv-setting-hint">在每条长回复正文的上方或下方显示一段摘要，短回复不显示。</div>
-        </div>
-        <div className="dshv-opts" role="group" aria-label="显示回复摘要">
-          <button type="button" className="dshv-opt" data-active={enabled ? 'true' : undefined}
-            aria-pressed={enabled} onClick={() => setSummaryEnabled(true)}>显示</button>
-          <button type="button" className="dshv-opt" data-active={!enabled ? 'true' : undefined}
-            aria-pressed={!enabled} onClick={() => setSummaryEnabled(false)}>关闭</button>
-        </div>
-      </div>
-      <div className="dshv-setting">
-        <div>
-          <div className="dshv-setting-label">摘要位置</div>
-          <div className="dshv-setting-hint">摘要默认贴在正文上方；改到下方时分隔线会移到摘要顶部。</div>
-        </div>
-        <div className="dshv-opts" role="group" aria-label="摘要位置">
-          <button type="button" className="dshv-opt" data-active={position === 'above' ? 'true' : undefined}
-            aria-pressed={position === 'above'} onClick={() => setSummaryPosition('above')}>正文上方</button>
-          <button type="button" className="dshv-opt" data-active={position === 'below' ? 'true' : undefined}
-            aria-pressed={position === 'below'} onClick={() => setSummaryPosition('below')}>正文下方</button>
-        </div>
-      </div>
-      <div className="dshv-setting">
-        <div>
-          <div className="dshv-setting-label">默认朗读内容</div>
-          <div className="dshv-setting-hint">点击朗读按钮与自动朗读都按此执行，切换后立即生效。</div>
-        </div>
-        <div className="dshv-opts" role="group" aria-label="默认朗读内容">
-          <button type="button" className="dshv-opt" data-active={mode === 'summary' ? 'true' : undefined}
-            aria-pressed={mode === 'summary'} onClick={() => setReadMode('summary')}>读摘要</button>
-          <button type="button" className="dshv-opt" data-active={mode === 'full' ? 'true' : undefined}
-            aria-pressed={mode === 'full'} onClick={() => setReadMode('full')}>读全文</button>
-        </div>
-      </div>
       <div className="dshv-setting dshv-setting-keys">
         <div className="dshv-setting-copy">
           <div className="dshv-setting-label">快捷键</div>
@@ -1078,26 +699,16 @@ export function VoiceSettings(): React.ReactElement {
  * glyph; while reading, the two sound arcs animate outward.
  */
 export function ReplayButton({
-  messageId, speak, isSpeaking, subscribeReplay, readMode, hasSummary, subscribeReadMode,
+  messageId, speak, isSpeaking, subscribeReplay,
 }: ReplayProps): React.ReactElement {
   const [speaking, setSpeaking] = useState(() => isSpeaking(messageId))
-  const [mode, setMode] = useState<ReadMode>(() => readMode())
   useEffect(() => {
     const sync = (): void => setSpeaking(isSpeaking(messageId))
     sync()
     return subscribeReplay(sync)
   }, [messageId, isSpeaking, subscribeReplay])
-  useEffect(() => {
-    const sync = (): void => setMode(readMode())
-    sync()
-    return subscribeReadMode(sync)
-  }, [readMode, subscribeReadMode])
 
-  const label = speaking
-    ? '停止朗读'
-    : hasSummary(messageId)
-      ? (mode === 'summary' ? '朗读摘要' : '朗读全文')
-      : '朗读这条回复'
+  const label = speaking ? '停止朗读' : '朗读这条回复'
 
   return (
     <Tooltip label={label} side="top" portal>
@@ -1246,53 +857,6 @@ const UI_CSS = `
   background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 30%, transparent);
   color: inherit;
 }
-/* Summary sits in the reply's own text column, directly above the body:
-   accent-coloured prose, one hairline divider, no panel chrome. */
-.dshv-summary-anchor { display: none }
-.dshv-summary-host { display: block; min-width: 0 }
-.dshv-summary {
-  box-sizing: border-box; width: 100%;
-  margin: 0 0 2px;
-  padding: 0 0 10px;
-  border: 0;
-  border-bottom: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.3));
-  background: transparent;
-}
-.dshv-summary-head {
-  display: flex; align-items: baseline; justify-content: space-between;
-  gap: 12px; margin-bottom: 3px;
-}
-.dshv-summary-kicker {
-  font-size: 11px; line-height: 16px; font-weight: 600;
-  letter-spacing: .08em;
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
-}
-.dshv-summary-text {
-  margin: 0;
-  font-size: 13.5px; line-height: 21px;
-  color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 82%, var(--dsw-alias-label-primary, #24292f));
-  white-space: pre-wrap;
-}
-.dshv-summary-modes { display: inline-flex; align-items: center; gap: 10px }
-.dshv-summary-mode {
-  height: 16px; padding: 0;
-  border: 0; background: none; cursor: pointer;
-  font: inherit; font-size: 11px; line-height: 16px;
-  color: var(--dsw-alias-label-tertiary, #8b949e);
-}
-.dshv-summary-mode:hover { color: var(--dsw-alias-label-primary, #24292f) }
-.dshv-summary-mode[data-active='true'] {
-  color: var(--dsw-alias-state-business-primary, #4d6bfe);
-  font-weight: 600;
-}
-/* Below the reply: the divider moves to the top edge. */
-.dshv-summary[data-position='below'] {
-  margin: 4px 0 0;
-  padding: 10px 0 0;
-  border-bottom: 0;
-  border-top: .5px solid var(--dsw-alias-border-l4, rgba(127,127,127,.3));
-}
-
 /* Voice settings tab inside the Plugins settings section. */
 .dshv-settings {
   display: flex; flex-direction: column; gap: 12px;

@@ -25,7 +25,7 @@
 | 15 | `src/tts-queue.ts` | 按语言分音色：中英文实例各一条连接，混排按片段路由；短英文片段（<4 字母）不切换 | 单音色读另一语言会串音；`setMetadata` 换音色会重连 |
 | 16 | `src/index.ts` / `src/client.tsx` | 新增 `reply.mode`（auto/manual）与 `POST /speak`；每条助手回复注册喇叭图标（`conversation.chat.assistant-actions`） | 用户要能按需朗读单条回复，而不是只能全自动或全静音 |
 | 17 | `src/client.tsx` | 新增 `asr.callMode` 通话循环：播放结束/回合结束 → 自动重开麦克风，手动停止即退出 | 免手持连续对话 |
-| 24 | `src/client.tsx` / `src/reply-summary.ts` / `src/index.ts` | 正文上方摘要卡 + 「摘要/全文」朗读切换；`speech.read` 与 `/read-mode` 同步宿主 | 摘要只在音频侧、用户看不到；长回复只能整段听 |
+| 24 | `src/client.tsx` / `src/reply-summary.ts` / `src/index.ts` | 正文上方摘要卡 + 「摘要/全文」朗读切换；`speech.read` 与 `/read-mode` 同步宿主（desk.25 已移除，见第 34 行） | 摘要只在音频侧、用户看不到；长回复只能整段听 |
 | 27 | `src/client.tsx` | 摘要严格匹配自身行、同 messageId 去重、仅最新回复展示 | 虚拟化后旧摘要堆到当前记录 |
 | 28 | `src/client.tsx` | 摘要恢复按条显示（撤销仅最新限制），位置上/下可切换；新增 `settings.section` 语音回复设置页 | 旧回复也要有摘要，位置与朗读内容要能配置 |
 | 29 | `src/client.tsx` | 语音回复设置改注册 `settings.plugins.tab`，融合进「插件」页；内容改为说明 + 设置卡 | 独立设置页太多，插件配置应集中 |
@@ -33,6 +33,7 @@
 | 31 | `src/client.tsx` | 语音控件迁到 `conversation.input.activity`，电话在左、麦克风在右；profile 移除内置 voice-input bundle | 输入区两个麦克风并存，内置按钮不可用 |
 | 32 | `src/client.tsx` | 新增 Space 按住说话 / Ctrl 开停听写，设置页可改键；快捷键限定输入框，处理空格与组合键冲突 | 键盘输入缺少快捷手势，且不能自定义 |
 | 33 | `src/client.tsx` | 空/纯标点识别结果不写草稿、不发送，显示中性提示；实时预览过滤纯标点 | 录音被吞、只发一个句号，用户不知道发生了什么 |
+| 34 | `src/client.tsx` + `src/index.ts` | 移除摘要卡与「读摘要/读全文」；自动与手动朗读都读清洗后的完整原文；保留通用 `/speak` 供摘要插件调用 | 摘要压缩失真，读摘要时高亮落在摘要而非正文 |
 | 26 | `src/client.tsx` | 摘要改为正文内强调色段落 + 分隔线；按正文匹配行并插入 markdown body | 面板式卡片位置错乱、挤进动作栏 |
 | 25 | `src/client.tsx` | 录音态停止图标/红色激活态；输入区 Tooltip portal；临时识别写入输入框 | 录音无反馈、提示被裁切、识别结果只在浮层 |
 | 24 | `src/index.ts` | 读全文流式逐句清洗后再入队 | 逐句 delta 直接进 TTS，念出 Markdown 标记 |
@@ -66,10 +67,6 @@
       mode: auto
     speech:
       clean: true
-      mode: summary
-      maxChars: 180
-      maxSentences: 3
-      summarizeThreshold: 80
       english: read
 ```
 

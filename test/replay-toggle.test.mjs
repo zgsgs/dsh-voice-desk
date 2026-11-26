@@ -85,17 +85,16 @@ if (cancelCalls.length === 0) throw new Error('second click did not cancel the s
 if (replayActions.isSpeaking('m-1')) throw new Error('button stayed in speaking state after stop')
 console.log('  ok  second click cancels host queue and clears the state')
 
-// Default read mode is the card summary: /speak must receive the compressed
-// paragraph, not the whole reply, and the speaker must still stop normally.
+// No summary compression: /speak must receive the whole reply, and the
+// speaker must still stop normally.
 replayActions.speak('m-2')
-const summaryCall = calls.filter((c) => c.url === '/dsh-voice-api/speak').at(-1)
-if (!summaryCall) throw new Error('long reply did not POST /speak')
-const sent = JSON.parse(summaryCall.body).text
-if (sent.length >= longReply.length) throw new Error('summary mode sent the full reply')
-if (!sent.includes('74')) throw new Error('summary lost the test count: ' + sent)
-if (sent.length > 180) throw new Error('summary exceeded the display budget: ' + sent.length)
-console.log('  ok  summary mode sends the compressed paragraph')
+const fullCall = calls.filter((c) => c.url === '/dsh-voice-api/speak').at(-1)
+if (!fullCall) throw new Error('long reply did not POST /speak')
+const sent = JSON.parse(fullCall.body).text
+if (!sent.includes('74') || !sent.includes('重载插件')) throw new Error('full reply lost content: ' + sent)
+if (sent.length < longReply.length) throw new Error('full reply was compressed: ' + sent.length)
+console.log('  ok  speaker sends the full reply')
 replayActions.speak('m-2')
-if (replayActions.isSpeaking('m-2')) throw new Error('summary playback did not stop')
+if (replayActions.isSpeaking('m-2')) throw new Error('full playback did not stop')
 
 console.log('\nALL REPLAY TOGGLE TESTS PASSED')

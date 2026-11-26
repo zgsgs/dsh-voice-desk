@@ -64,8 +64,7 @@ vi.mock('./asr.ts', () => ({
 }))
 
 const {
-  MicButton, ReplayButton, ReplySummary, VoiceSettings, __resetVoiceConfigCache,
-  setSummaryPosition, summaryPosition, setSummaryEnabled,
+  MicButton, ReplayButton, VoiceSettings, __resetVoiceConfigCache,
   setShortcut, shortcutSettings, __resetShortcutCache,
 } = await import('./client.tsx')
 
@@ -76,8 +75,6 @@ const hostConfig = {
 
 beforeEach(() => {
   engineHandles.current = null
-  setSummaryPosition('above')
-  setSummaryEnabled(true)
   __resetShortcutCache()
   try { localStorage.clear() } catch { /* jsdom storage */ }
   // The config is cached per page load; reset it so each test's fetch stub
@@ -793,30 +790,12 @@ describe('ReplayButton', () => {
         speak={speak}
         isSpeaking={() => true}
         subscribeReplay={subscribeReplay}
-        readMode={() => 'summary'}
-        hasSummary={() => false}
-        subscribeReadMode={() => () => {}}
       />,
     )
     const button = screen.getByLabelText('停止朗读')
     expect(button.getAttribute('data-speaking')).toBe('true')
     fireEvent.click(button)
     expect(speak).toHaveBeenCalledWith('m-1')
-  })
-
-  it('labels the speaker by the selected read content', () => {
-    render(
-      <ReplayButton
-        messageId="m-3"
-        speak={vi.fn()}
-        isSpeaking={() => false}
-        subscribeReplay={() => () => {}}
-        readMode={() => 'full'}
-        hasSummary={() => true}
-        subscribeReadMode={() => () => {}}
-      />,
-    )
-    expect(screen.getByLabelText('朗读全文').getAttribute('data-speaking')).toBeNull()
   })
 
   it('shows the idle label when this reply is not playing', () => {
@@ -826,9 +805,6 @@ describe('ReplayButton', () => {
         speak={vi.fn()}
         isSpeaking={() => false}
         subscribeReplay={() => () => {}}
-        readMode={() => 'summary'}
-        hasSummary={() => false}
-        subscribeReadMode={() => () => {}}
       />,
     )
     expect(screen.getByLabelText('朗读这条回复').getAttribute('data-speaking')).toBeNull()
@@ -836,166 +812,13 @@ describe('ReplayButton', () => {
 })
 
 
-describe('ReplySummary', () => {
-  it('renders the paragraph and switches the read mode', () => {
-    const setReadMode = vi.fn()
-    document.body.innerHTML = `
-      <div data-slot="conversation.chat.flow">
-        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
-          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
-        </div>
-        <div data-turn-tail="1"><span id="slot-s"></span></div>
-      </div>`
-    const slot = document.getElementById('slot-s') as HTMLElement
-    render(
-      <ReplySummary
-        messageId="m-s"
-        summary={() => '这次修复解决了朗读停不下来的问题，并补了回归用例。'}
-        text={() => '正文'}
-        readMode={() => 'summary'}
-        setReadMode={setReadMode}
-        subscribeReadMode={() => () => {}}
-      />,
-      { container: slot },
-    )
-    expect(screen.getByText('摘要')).toBeTruthy()
-    expect(screen.getByText('这次修复解决了朗读停不下来的问题，并补了回归用例。')).toBeTruthy()
-    fireEvent.click(screen.getByText('读全文'))
-    expect(setReadMode).toHaveBeenCalledWith('full')
-  })
-
-  it('mounts the card above the assistant flow row, not in the action row', () => {
-    document.body.innerHTML = `
-      <div data-slot="conversation.chat.flow" id="flow">
-        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
-          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
-        </div>
-        <div data-turn-tail="1"><span id="slot"></span></div>
-      </div>`
-    const slot = document.getElementById('slot') as HTMLElement
-    render(
-      <ReplySummary
-        messageId="m-anchor"
-        summary={() => '这段摘要应该位于正文上方。'}
-        text={() => '正文'}
-        readMode={() => 'summary'}
-        setReadMode={vi.fn()}
-        subscribeReadMode={() => () => {}}
-      />,
-      { container: slot },
-    )
-    const flowItem = document.querySelector('[data-chat-flow-key="a-1"]') as HTMLElement
-    const card = flowItem.querySelector('.dshv-summary') as HTMLElement
-    expect(card).toBeTruthy()
-    // inside the markdown body column, immediately above the paragraph
-    const body = flowItem.querySelector('p:not(.dshv-summary-text)')?.parentElement as HTMLElement
-    expect(body.firstElementChild).toBe(document.querySelector('.dshv-summary-host'))
-    expect(document.getElementById('slot')?.textContent).toBe('')
-    document.body.innerHTML = ''
-  })
-
-  it('does not attach the summary to another reply when its row is missing', () => {
-    document.body.innerHTML = `
-      <div data-slot="conversation.chat.flow">
-        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
-          <div data-slot="conversation.chat.node"><div><div><p>另一条回复的正文</p></div></div></div>
-        </div>
-        <div data-turn-tail="1"><span id="slot-x"></span></div>
-      </div>`
-    const slot = document.getElementById('slot-x') as HTMLElement
-    render(
-      <ReplySummary
-        messageId="m-missing"
-        summary={() => '这条摘要不属于可见的那条回复。'}
-        text={() => '这条回复已经滚出视口'}
-        readMode={() => 'summary'}
-        setReadMode={vi.fn()}
-        subscribeReadMode={() => () => {}}
-      />,
-      { container: slot },
-    )
-    // no card may be stacked onto the unrelated row or the action row
-    expect(document.querySelector('.dshv-summary')).toBeNull()
-    document.body.innerHTML = ''
-  })
-
-  it('can place the summary below the reply body', () => {
-    setSummaryPosition('below')
-    document.body.innerHTML = `
-      <div data-slot="conversation.chat.flow">
-        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
-          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
-        </div>
-        <div data-turn-tail="1"><span id="slot-b"></span></div>
-      </div>`
-    const slot = document.getElementById('slot-b') as HTMLElement
-    render(
-      <ReplySummary
-        messageId="m-below"
-        summary={() => '放在正文下方的摘要。'}
-        text={() => '正文'}
-        readMode={() => 'summary'}
-        setReadMode={vi.fn()}
-        subscribeReadMode={() => () => {}}
-      />,
-      { container: slot },
-    )
-    const body = document.querySelector('p:not(.dshv-summary-text)')?.parentElement as HTMLElement
-    expect(body.lastElementChild).toBe(document.querySelector('.dshv-summary-host'))
-    document.body.innerHTML = ''
-  })
-
-  it('keeps at most one card per message across remounts', () => {
-    document.body.innerHTML = `
-      <div data-slot="conversation.chat.flow">
-        <div data-chat-flow-key="a-1" data-chat-flow-kind="assistant-step">
-          <div data-slot="conversation.chat.node"><div><div><p>正文</p></div></div></div>
-        </div>
-        <div data-turn-tail="1"><span id="slot-d"></span></div>
-      </div>
-      <div class="dshv-summary-host" data-dshv-summary-for="m-dupe"><div class="dshv-summary">旧摘要</div></div>`
-    const slot = document.getElementById('slot-d') as HTMLElement
-    render(
-      <ReplySummary
-        messageId="m-dupe"
-        summary={() => '新摘要'}
-        text={() => '正文'}
-        readMode={() => 'summary'}
-        setReadMode={vi.fn()}
-        subscribeReadMode={() => () => {}}
-      />,
-      { container: slot },
-    )
-    expect(document.querySelectorAll('.dshv-summary-host[data-dshv-summary-for="m-dupe"]').length).toBe(1)
-    document.body.innerHTML = ''
-  })
-
-  it('renders nothing for a short reply', () => {
-    const { container } = render(
-      <ReplySummary
-        messageId="m-short"
-        summary={() => ''}
-        text={() => ''}
-        readMode={() => 'summary'}
-        setReadMode={vi.fn()}
-        subscribeReadMode={() => () => {}}
-      />,
-    )
-    expect(container.textContent).toBe('')
-  })
-})
-
-
 describe('VoiceSettings', () => {
-  it('applies summary visibility, position and read mode immediately', () => {
+  it('keeps only voice-input settings and no summary controls', () => {
     render(<VoiceSettings />)
-    expect(document.querySelector('.dshv-settings[aria-label="语音回复"]')).toBeTruthy()
-    fireEvent.click(screen.getByText('正文下方'))
-    expect(summaryPosition()).toBe('below')
-    fireEvent.click(screen.getByText('关闭'))
-    expect(localStorage.getItem('dsh-voice:summary-enabled')).toBe('0')
-    fireEvent.click(screen.getByText('读全文'))
-    expect(localStorage.getItem('dsh-voice:read-mode')).toBe('full')
+    expect(screen.getByText('快捷键')).toBeTruthy()
+    expect(screen.queryByText('回复摘要')).toBeNull()
+    expect(screen.queryByText('读摘要')).toBeNull()
+    expect(screen.queryByText('读全文')).toBeNull()
   })
 
   it('rebinds the two composer shortcuts from the settings tab', () => {
