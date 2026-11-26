@@ -2,6 +2,15 @@ import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { IconMicrophoneOutlineRegular, IconStopFillRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { clearSpokenHighlight, highlightSpokenText, normalizeForMatch } from './highlight.ts'
+import {
+  applyHighlightTheme,
+  highlightSettings,
+  resetHighlight,
+  setHighlightColor,
+  setHighlightOpacity,
+  subscribeHighlight,
+  type HighlightSettings,
+} from './highlight-settings.ts'
 import { assistantText } from './message-text.ts'
 import {
   createAsrEngine,
@@ -615,12 +624,21 @@ interface ReplayProps extends ReplayInjected {
 /** Settings page: this plugin's own voice-input shortcuts. */
 export function VoiceSettings(): React.ReactElement {
   const [keys, setKeysState] = useState<ShortcutSettings>(() => shortcutSettings())
+  const [highlight, setHighlightState] = useState<HighlightSettings>(() => highlightSettings())
   const [capturing, setCapturing] = useState<keyof ShortcutSettings | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
   useEffect(() => {
     const sync = (): void => setKeysState(shortcutSettings())
     sync()
     return subscribeShortcuts(sync)
+  }, [])
+  useEffect(() => {
+    const sync = (): void => {
+      setHighlightState(highlightSettings())
+      applyHighlightTheme()
+    }
+    sync()
+    return subscribeHighlight(sync)
   }, [])
 
   // Capture the next physical key while a row is armed. Capture phase keeps
@@ -686,6 +704,35 @@ export function VoiceSettings(): React.ReactElement {
             </button>
             <button type="button" className="dshv-opt" onClick={() => bindDefault('toggle')}>默认</button>
           </div>
+        </div>
+      </div>
+      <div className="dshv-setting dshv-setting-highlight">
+        <div className="dshv-setting-copy">
+          <div className="dshv-setting-label">朗读高亮</div>
+          <div className="dshv-setting-hint">
+            当前朗读句的背景色，默认黄色、60% 不透明度。颜色和透明度修改后立即生效。
+          </div>
+        </div>
+        <div className="dshv-highlight-controls">
+          <input
+            className="dshv-highlight-color"
+            type="color"
+            aria-label="朗读高亮颜色"
+            value={highlight.color}
+            onChange={(e) => { setHighlightColor(e.target.value) }}
+          />
+          <input
+            className="dshv-highlight-range"
+            type="range"
+            min={10}
+            max={90}
+            step={1}
+            aria-label="朗读高亮透明度"
+            value={highlight.opacity}
+            onChange={(e) => { setHighlightOpacity(Number(e.target.value)) }}
+          />
+          <span className="dshv-highlight-value">{highlight.opacity}%</span>
+          <button type="button" className="dshv-opt" onClick={() => resetHighlight()}>默认</button>
         </div>
       </div>
       </div>
@@ -851,20 +898,21 @@ const UI_CSS = `
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 22%, transparent);
   color: var(--dsw-alias-state-error-primary, #f85149);
 }
-/* Painted through the CSS Custom Highlight API: the read-along marker mutates
-   no text nodes, so the host's transcript stays untouched. */
+/* Painted through the CSS Custom Highlight API when the shell supports it.
+   Color and opacity come from the plugin's localStorage settings. */
 ::highlight(dshv-speaking) {
-  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 30%, transparent);
+  background-color: color-mix(in srgb, var(--dshv-highlight-color, #ffd400) var(--dshv-highlight-opacity, 60%), transparent);
   color: inherit;
 }
-/* Fallback when the desktop shell lacks CSS.Highlight: a pointer-events:none
-   box over each line rect, no host text nodes touched. */
-.dshv-speaking-rect {
-  position: fixed;
-  pointer-events: none;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 30%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 12%, transparent);
+/* Fallback when CSS.Highlight is unavailable: wrap the sentence's text nodes
+   in inline spans, so the marker stays inside the paragraph and scrolls with
+   it. No fixed overlay, no detached boxes. */
+.dshv-speaking-inline {
+  background-color: color-mix(in srgb, var(--dshv-highlight-color, #ffd400) var(--dshv-highlight-opacity, 60%), transparent);
+  color: inherit;
+  border-radius: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 /* Voice settings tab inside the Plugins settings section. */
 .dshv-settings {
@@ -899,8 +947,16 @@ const UI_CSS = `
   box-shadow: 0 1px 2px rgba(0,0,0,.12);
   font-weight: 500;
 }
-.dshv-setting-keys { display: block }
+.dshv-setting-keys, .dshv-setting-highlight { display: block }
 .dshv-setting-copy { min-width: 0; flex: none }
+.dshv-highlight-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap }
+.dshv-highlight-color {
+  width: 36px; height: 28px; padding: 2px; box-sizing: border-box; cursor: pointer;
+  border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));
+  border-radius: 6px; background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08));
+}
+.dshv-highlight-range { width: 180px; accent-color: var(--dsw-alias-state-business-primary, #4d6bfe) }
+.dshv-highlight-value { min-width: 38px; font-size: 12px; line-height: 26px; color: var(--dsw-alias-label-tertiary, #8b949e); font-variant-numeric: tabular-nums }
 .dshv-setting-error { margin-top: 6px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary, #f85149) }
 .dshv-key-list { display: flex; flex-direction: column; gap: 2px; width: 100%; margin-top: 8px }
 .dshv-key-row { display: flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 2px 0 }

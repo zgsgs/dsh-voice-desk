@@ -75,25 +75,37 @@ describe('highlight lifecycle', () => {
     expect(highlightSpokenText(document.body, '任意')).toBe(false)
   })
 
-  it('paints a pointer-events:none overlay when the API is unavailable', () => {
-    const desc = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
-    Object.defineProperty(Range.prototype, 'getClientRects', {
-      configurable: true,
-      value: () => [{ left: 10, top: 20, width: 120, height: 18 }],
-    })
-    try {
-      document.body.innerHTML = '<p>正在朗读这一句。</p>'
-      expect(supportsHighlightApi()).toBe(false)
-      expect(highlightSpokenText(document.body, '正在朗读这一句')).toBe(true)
-      const host = document.getElementById('dshv-speaking-overlay')!
-      expect(host).toBeTruthy()
-      expect(host.querySelectorAll('.dshv-speaking-rect')).toHaveLength(1)
-      clearSpokenHighlight()
-      expect(document.getElementById('dshv-speaking-overlay')).toBeNull()
-    } finally {
-      if (desc) Object.defineProperty(Range.prototype, 'getClientRects', desc)
-      else delete (Range.prototype as any).getClientRects
-    }
+  it('wraps the spoken text in an inline span when the API is unavailable', () => {
+    document.body.innerHTML = '<p>正在朗读这一句。</p>'
+    expect(supportsHighlightApi()).toBe(false)
+    expect(highlightSpokenText(document.body, '正在朗读这一句')).toBe(true)
+    const span = document.querySelector('.dshv-speaking-inline')
+    expect(span).toBeTruthy()
+    expect(span!.textContent).toBe('正在朗读这一句')
+    expect(span!.parentElement?.tagName).toBe('P')
+    clearSpokenHighlight()
+    expect(document.querySelector('.dshv-speaking-inline')).toBeNull()
+    expect(document.body.textContent).toBe('正在朗读这一句。')
+  })
+
+  it('wraps text split by inline markup and restores it on clear', () => {
+    document.body.innerHTML = '<p>已经推到 <b>GitHub</b> 上了。</p>'
+    expect(highlightSpokenText(document.body, '推到 GitHub 上了')).toBe(true)
+    expect(document.querySelectorAll('.dshv-speaking-inline')).toHaveLength(3)
+    expect(document.body.textContent).toBe('已经推到 GitHub 上了。')
+    clearSpokenHighlight()
+    expect(document.querySelectorAll('.dshv-speaking-inline')).toHaveLength(0)
+    expect(document.body.textContent).toBe('已经推到 GitHub 上了。')
+  })
+
+  it('moves the marker to the next sentence without leaving old wrappers', () => {
+    document.body.innerHTML = '<p>第一句。第二句。</p>'
+    expect(highlightSpokenText(document.body, '第一句')).toBe(true)
+    expect(highlightSpokenText(document.body, '第二句')).toBe(true)
+    expect(document.querySelectorAll('.dshv-speaking-inline')).toHaveLength(1)
+    expect(document.querySelector('.dshv-speaking-inline')!.textContent).toBe('第二句')
+    clearSpokenHighlight()
+    expect(document.body.textContent).toBe('第一句。第二句。')
   })
 
   it('scrolls a fully off-screen sentence into view', () => {

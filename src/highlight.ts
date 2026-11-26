@@ -10,6 +10,8 @@
  * rendered text node.
  */
 
+import { applyHighlightTheme } from './highlight-settings.ts'
+
 const HIGHLIGHT_NAME = 'dshv-speaking'
 
 /** Characters that carry no spoken value; ignore them when matching. */
@@ -45,7 +47,7 @@ function isSkipped(node: Node): boolean {
     if (el.nodeType === 1) {
       const e = el as Element
       if (SKIP_TAGS.has(e.tagName)) return true
-      // Our own overlay/caption must never be highlighted, and neither should
+      // Our own highlight wrappers/caption must never be highlighted, and neither should
       // the composer where the user's draft repeats the same words.
       if (e.hasAttribute('data-dshv') || e.classList.contains('dshv-panel')) return true
     }
@@ -111,88 +113,70 @@ export function supportsHighlightApi(): boolean {
   return typeof css.Highlight === 'function' && css.highlights instanceof Map
 }
 
-/* --- fallback overlay ------------------------------------------------------
- * The DSH desktop shell's Electron build does not expose CSS.Highlight /
- * CSS.highlights, even though the ::highlight rule parses. Painting a Range
- * therefore does nothing there. The fallback draws fixed rectangles over the
- * Range's client rects in a pointer-events:none layer: the host text nodes
- * stay untouched, and the boxes can be repositioned when the transcript
- * scrolls.
+/* --- inline fallback -------------------------------------------------------
+ * The DSH desktop shell exposes neither CSS.Highlight nor CSS.highlights. Its
+ * Electron build therefore cannot paint a Range through the Custom Highlight
+ * API, and a fixed overlay looks detached from the transcript while scrolling.
+ * Fallback: wrap only the text nodes intersecting the current sentence in
+ * inline spans. The span scrolls with its paragraph, inherits the transcript
+ * typography, and is unwrapped before the next sentence is located.
  */
-const OVERLAY_ID = 'dshv-speaking-overlay'
-let overlayRange: Range | null = null
-let overlayListening = false
-let overlayRaf: number | null = null
+const INLINE_SELECTOR = '[data-dshv="speaking-inline"]'
+let inlineWraps: HTMLElement[] = []
 
-function speakOverlayHost(doc: Document): HTMLElement {
-  let host = doc.getElementById(OVERLAY_ID)
-  if (host === null) {
-    host = doc.createElement('div')
-    host.id = OVERLAY_ID
-    host.setAttribute('data-dshv', 'speaking-overlay')
-    host.style.cssText =
-      'position:fixed;inset:0;pointer-events:none;z-index:9998;overflow:hidden;contain:layout style;'
-    doc.body.appendChild(host)
+/** Remove wrappers and merge the text nodes back into their parents. */
+function clearInlineHighlight(): void {
+  for (const span of inlineWraps) {
+    const parent = span.parentNode
+    if (parent === null) continue
+    while (span.firstChild !== null) parent.insertBefore(span.firstChild, span)
+    parent.removeChild(span)
+    if (typeof parent.normalize === 'function') parent.normalize()
   }
-  return host
+  inlineWraps = []
 }
 
-function drawOverlayRects(host: HTMLElement, range: Range): boolean {
-  const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : null
-  if (rects === null || rects.length === 0) return false
-  const doc = host.ownerDocument
-  const nodes: HTMLElement[] = []
-  for (let i = 0; i < rects.length; i += 1) {
-    const rect = rects[i]
-    if (rect.width < 1 || rect.height < 1) continue
-    const box = doc.createElement('div')
-    box.className = 'dshv-speaking-rect'
-    box.setAttribute('data-dshv', 'speaking-rect')
-    box.style.left = `${rect.left}px`
-    box.style.top = `${rect.top}px`
-    box.style.width = `${rect.width}px`
-    box.style.height = `${rect.height}px`
-    nodes.push(box)
+/** Wrap the text segments covered by `range` without replacing their content. */
+function paintInline(range: Range): boolean {
+  const common = range.commonAncestorContainer
+  const doc = common.ownerDocument ?? (common as Document)
+  if (doc === null) return false
+  const nodes: Text[] = []
+  if (common.nodeType === 3 /* Node.TEXT_NODE */) {
+    nodes.push(common as Text)
+  } else {
+    const walker = doc.createTreeWalker(common, 4 /* NodeFilter.SHOW_TEXT */)
+    let node = walker.nextNode() as Text | null
+    while (node !== null) {
+      try {
+        if (range.intersectsNode(node)) nodes.push(node)
+      } catch {
+        // Detached / cross-document nodes are not paintable.
+      }
+      node = walker.nextNode() as Text | null
+    }
   }
-  if (nodes.length === 0) return false
-  host.replaceChildren(...nodes)
-  return true
-}
-
-function overlayTick(): void {
-  overlayRaf = null
-  if (overlayRange === null) return
-  redrawOverlay()
-  scheduleOverlayLoop()
-}
-
-function scheduleOverlayLoop(): void {
-  if (overlayRaf !== null) return
-  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return
-  overlayRaf = window.requestAnimationFrame(overlayTick)
-}
-
-function redrawOverlay(): void {
-  if (overlayRange === null) return
-  const doc = overlayRange.startContainer.ownerDocument
-  if (doc === null) return
-  const host = doc.getElementById(OVERLAY_ID)
-  if (host === null) return
-  if (!drawOverlayRects(host, overlayRange)) host.replaceChildren()
-}
-
-function clearOverlay(): void {
-  overlayRange = null
-  if (overlayRaf !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
-    window.cancelAnimationFrame(overlayRaf)
+  const spans: HTMLElement[] = []
+  for (const text of nodes) {
+    if (text.parentNode === null) continue
+    let start = 0
+    let end = text.data.length
+    if (text === range.startContainer) start = range.startOffset
+    if (text === range.endContainer) end = range.endOffset
+    if (start >= end) continue
+    let target = text
+    if (start > 0) target = text.splitText(start)
+    if (target.data.length > end - start) target.splitText(end - start)
+    if (target.data.length === 0) continue
+    const span = doc.createElement('span')
+    span.className = 'dshv-speaking-inline'
+    span.setAttribute('data-dshv', 'speaking-inline')
+    target.parentNode.insertBefore(span, target)
+    span.appendChild(target)
+    spans.push(span)
   }
-  overlayRaf = null
-  if (typeof document !== 'undefined') document.getElementById(OVERLAY_ID)?.remove()
-  if (overlayListening && typeof window !== 'undefined') {
-    window.removeEventListener('scroll', redrawOverlay, true)
-    window.removeEventListener('resize', redrawOverlay)
-    overlayListening = false
-  }
+  inlineWraps = spans
+  return spans.length > 0
 }
 
 function rangeVisible(range: Range): boolean {
@@ -211,7 +195,11 @@ function rangeVisible(range: Range): boolean {
 function revealRange(range: Range): void {
   if (rangeVisible(range)) return
   const start = range.startContainer
-  const el = start.nodeType === 1 ? start as Element : start.parentElement
+  const host = start.nodeType === 1 ? start as Element : start.parentElement
+  const wrapped = host !== null && typeof host.closest === 'function'
+    ? host.closest(INLINE_SELECTOR)
+    : null
+  const el = wrapped?.parentElement ?? host
   if (el === null || typeof el.scrollIntoView !== 'function') return
   try {
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' })
@@ -220,46 +208,31 @@ function revealRange(range: Range): void {
   }
 }
 
-function paintOverlay(range: Range): boolean {
-  const doc = range.startContainer.ownerDocument
-  if (doc === null || doc.body === null) return false
-  const host = speakOverlayHost(doc)
-  if (!drawOverlayRects(host, range)) {
-    host.remove()
-    return false
-  }
-  overlayRange = range
-  if (!overlayListening && typeof window !== 'undefined') {
-    window.addEventListener('scroll', redrawOverlay, true)
-    window.addEventListener('resize', redrawOverlay)
-    overlayListening = true
-  }
-  scheduleOverlayLoop()
-  return true
-}
-
 /**
  * Paint `text` inside `root`. Uses the CSS Custom Highlight API when the shell
- * supports it, otherwise the overlay fallback. Returns false only when the
+ * supports it, otherwise inline wrappers. Returns false only when the
  * sentence cannot be located (cleaned/paraphrased text, collapsed block).
  */
 export function highlightSpokenText(root: Node, text: string): boolean {
+  // Drop the previous sentence first: its wrappers are skipped by the index,
+  // so leaving them in place would hide the next sentence from matching.
+  clearInlineHighlight()
   const range = findSpokenRange(root, text)
   if (range === null) return false
+  applyHighlightTheme()
   if (supportsHighlightApi()) {
-    clearOverlay()
     const css = CSS as unknown as HighlightApi
     css.highlights!.set(HIGHLIGHT_NAME, new (css.Highlight as HighlightCtor)(range))
     revealRange(range)
     return true
   }
-  const painted = paintOverlay(range)
+  const painted = paintInline(range)
   if (painted) revealRange(range)
   return painted
 }
 
 export function clearSpokenHighlight(): void {
-  clearOverlay()
+  clearInlineHighlight()
   if (!supportsHighlightApi()) return
   ;(CSS as unknown as HighlightApi).highlights!.delete(HIGHLIGHT_NAME)
 }

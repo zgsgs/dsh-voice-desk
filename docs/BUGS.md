@@ -193,3 +193,10 @@
 - **根因**：DSH 桌面 Electron 中 `CSS.Highlight` 与 `CSS.highlights` 均不存在；旧实现只走 CSS Custom Highlight API，API 缺失时直接返回 false，从未绘制。另有一层问题：当前句在视口外，或平滑滚动后覆盖层坐标陈旧，即使绘制也看不见。
 - **修复**：保留 API 路径，同时新增 `#dshv-speaking-overlay` 固定定位覆盖层，按 `Range.getClientRects()` 绘制矩形；用 `requestAnimationFrame` 跟随滚动与布局变化持续重绘；完全离屏时 `scrollIntoView({block:'center'})`；停止/结束/断开统一清除覆盖层与循环。
 - **回归**：86 例测试全绿，新增 fallback overlay 与离屏滚动用例；真机 CDP 确认 `CSS.Highlight=false` 时覆盖层矩形与目标段落对齐，截图可见蓝色句级高亮，停止后覆盖层为 0。
+
+### BUG-032 朗读高亮像浮动色块，滚动不跟正文；颜色不可调
+
+- **现象**：朗读时高亮是一个独立矩形层，滚动正文后色块与文字脱节；默认蓝色，用户希望黄色 60% 且可改颜色/透明度。
+- **根因**：桌面壳没有 CSS Highlight API，desk.26 的 fallback 用 `position:fixed` 覆盖层按 `getClientRects()` 画框；框是固定定位，滚动/虚拟列表变化后容易显得像独立 demo，且外观写死。
+- **修复**：fallback 改为内联包裹当前句覆盖的文本节点（`span[data-dshv="speaking-inline"]`），高亮随段落滚动；切句前先拆旧包裹再重新匹配；颜色与透明度存 localStorage，经 CSS 变量同时供 API 与内联路径使用；设置页新增颜色选择器和 10–90% 滑块。
+- **回归**：94 例测试全绿，新增内联包裹/跨标记/切句清理/设置用例；真机 DSH 确认 `CSS.Highlight=false` 时生成内联 span，计算背景为 `color(srgb 1 0.831372 0 / 0.6)`（黄色 60%），停止后 span 为 0；设置页浅色截图核对无重叠。

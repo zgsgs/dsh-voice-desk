@@ -149,8 +149,6 @@ export function apply(ctx: Context, config: Config): void {
   // defaults instead of crashing the tap.
   const speech: Required<SpeechOptions> = config.speech ?? {
     clean: true,
-    mode: 'stream',
-    read: 'full',
     english: 'read',
   }
   const unsubscribe = queue.subscribe((frame) => {

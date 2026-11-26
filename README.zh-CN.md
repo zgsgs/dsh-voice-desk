@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要展示与摘要朗读不在本插件内。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
+> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮（默认黄色 60%，可在设置里改颜色/透明度）与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要展示与摘要朗读不在本插件内。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
 
 DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 → 模型流式回答 → 语音朗读，并且支持**开口即打断**（barge-in）。
 
@@ -136,7 +136,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       mode: toggle                         # toggle | hold
 ```
 
-快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。
+快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。朗读高亮的颜色与透明度也在同一页调整，默认黄色 60%。
 
 ## HTTP API
 

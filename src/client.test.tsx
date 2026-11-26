@@ -67,6 +67,7 @@ const {
   MicButton, ReplayButton, VoiceSettings, __resetVoiceConfigCache,
   setShortcut, shortcutSettings, __resetShortcutCache,
 } = await import('./client.tsx')
+import { highlightSettings, __resetHighlightCache } from './highlight-settings.ts'
 
 const hostConfig = {
   asr: { mode: 'toggle' as const, autoSend: false, hotkey: 'Control' },
@@ -76,6 +77,7 @@ const hostConfig = {
 beforeEach(() => {
   engineHandles.current = null
   __resetShortcutCache()
+  __resetHighlightCache()
   try { localStorage.clear() } catch { /* jsdom storage */ }
   // The config is cached per page load; reset it so each test's fetch stub
   // (and hotkey/basePath) takes effect.
@@ -842,5 +844,14 @@ describe('VoiceSettings', () => {
     fireEvent.keyDown(window, { key: ' ' })
     expect(shortcutSettings().toggle).toBe('Control')
     expect(screen.getByRole('alert').textContent).toContain('占用')
+  })
+
+  it('changes the read-along color and opacity from the settings tab', () => {
+    render(<VoiceSettings />)
+    fireEvent.change(screen.getByLabelText('朗读高亮颜色'), { target: { value: '#4d6bfe' } })
+    expect(highlightSettings().color).toBe('#4d6bfe')
+    fireEvent.change(screen.getByLabelText('朗读高亮透明度'), { target: { value: '35' } })
+    expect(highlightSettings().opacity).toBe(35)
+    expect(screen.getByText('35%')).toBeTruthy()
   })
 })

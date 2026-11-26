@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.27] — 2026-11-27
+
+### Changed
+
+- 桌面壳没有 CSS Custom Highlight API 时，朗读高亮从 `position:fixed` 覆盖层改为正文内联 `<span>`：只包裹当前句覆盖的文本节点，随段落一起滚动，不再出现“浮动色块”。
+- 默认高亮改为黄色、60% 不透明度；「插件 → 语音回复」设置新增颜色选择器与透明度滑块，修改立即生效，并可用「默认」恢复黄色 60%。
+- 高亮样式统一走 `--dshv-highlight-color` / `--dshv-highlight-opacity` CSS 变量，CSS Highlight API 路径与内联 fallback 共用同一套外观。
+- 移除已废弃的 `speech.mode` / `speech.read` 配置项（旧 profile 中的同名字段会被 Zod 忽略，不影响加载）。
+
+### Fixed
+
+- 朗读时滚动正文，高亮不再停在旧坐标；停止、播完、切句都会先拆掉旧包裹再定位新句子，正文文本保持不变。
+
+### Tests
+
+- 新增内联包裹、跨行内标记、切句清理与设置项用例；共 94 例，`verify-client` 3 个注册通过。
+
 ## [0.8.2-desk.26] — 2026-11-27
 
 ### Fixed
