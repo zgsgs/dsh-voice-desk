@@ -11,10 +11,6 @@
 export interface SpeechOptions {
   /** Strip Markdown before speaking (default true). */
   clean?: boolean
-  /** @deprecated ignored: the voice plugin always speaks the full reply. */
-  mode?: 'stream' | 'summary'
-  /** @deprecated ignored: summary reading belongs to a separate plugin. */
-  read?: 'summary' | 'full'
   /** English handling: `read` (default) speaks English — the queue routes it
    *  to the English voice; `skip` drops English sentences (Chinese-only). */
   english?: 'read' | 'skip'

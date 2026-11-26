@@ -134,10 +134,6 @@ export const Config: z<Config> = z.object({
   speech: z
     .object({
       clean: z.boolean().default(true),
-      // Deprecated; kept so existing profiles still load. Both are ignored:
-      // dsh-voice always speaks the cleaned full reply.
-      mode: z.union([z.const('stream'), z.const('summary')]).default('stream'),
-      read: z.union([z.const('summary'), z.const('full')]).default('full'),
       english: z.union([z.const('read'), z.const('skip')]).default('read'),
     })
     .default({}),
@@ -676,7 +672,7 @@ async function* tapStream(
   // Deltas still go through the speech cleaner: reading raw text aloud would
   // pronounce Markdown markers, URLs and code fences literally.
   const speakPiece = (piece: string): void => {
-    const t = speechForReply(piece, { ...speech, mode: 'stream' }).trim()
+    const t = speechForReply(piece, speech).trim()
     if (t) queue.enqueue(sessionId, t)
   }
   const flushOnce = (): void => {
