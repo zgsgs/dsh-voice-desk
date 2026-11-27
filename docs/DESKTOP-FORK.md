@@ -38,6 +38,7 @@
 | 41 | `src/speech.ts` / `src/index.ts` | `SpeechStreamShaper` 按行整形 token 流：图片跨 delta 仍读 title/alt；`block-end` 读取图表 caption；首次与重播同一套规则 | 第一次不读图片/图表说明，重播却读；两套行为不一致 |
 | 42 | `src/speech.ts` | 图片/表格说明允许放在内容后一行；图片后置说明优先于通用 alt，表格后置说明只读冒号后内容；相邻图片/表格说明不误配 | 说明只能写在前面、带前缀朗读、被相邻块抢走 |
 | 43 | `src/speech.ts` / `src/message-text.ts` / `src/index.ts` | 独立说明块去掉“图片说明/表格说明”标签；视觉块已有 title/caption 时抑制重复后置说明；`visualCaption` 先取 title 再取 alt | DSH 会把视觉块和说明拆成两个 block，标签被读出、有效 title 被通用 alt 盖住 |
+| 44 | `src/speech.ts` / `src/message-text.ts` | 朗读主路径改为 `SpeechPlan`：Markdown/原生视觉块先解析成“文本段 + 视觉段”，视觉段只带 `speechText`；图片/图表/流程图/表格按固定优先级取解释，表格行、URL、Mermaid 源码不读；新增 [SPEECH-CONTRACT.md](./SPEECH-CONTRACT.md) 与 20 条真实 block fixtures | 中文标签正则越补越多、仍会被 token 边界绕过；需要结构而不是字符串补丁 |
 | 39 | `src/client.tsx` / `src/index.ts` / `src/tts-queue.ts` | 设置页补齐音色、语速、音量、自动朗读、英文跳过；`POST /settings` 即时改运行时；本地保存设置并在重连时回推 | 朗读参数只能改 profile 文件，普通用户无法调 |
 | 38 | `src/tts-queue.ts` / `src/index.ts` | SSE 连接预热中文 TTS；按“语言 + 文本”缓存 MP3（32 条 / 12MB LRU），重复句与重播不重复合成 | 首句要等握手；重复句反复请求 TTS |
 | 37 | `src/highlight.ts` | 手动 `wheel` / `touchmove` 后 4 秒暂停自动跟随，避免朗读抢滚动条；停止/播完清理监听 | 用户回看前文时下一句又被拉回当前句 |

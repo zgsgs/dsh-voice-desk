@@ -105,6 +105,10 @@ const CAPTION_LINE = /^(?:表格|图表|流程图|示意图|图片|照片|图|�
 const IMAGE_CAPTION_LINE = /^(?:图片|照片|图注|图)\s*(?:说明|注释|注|标题)?\s*[：:]\s*(.+)$/u
 /** A visible caption specifically for a table (not a chart/image). */
 const TABLE_CAPTION_LINE = /^(?:表格|表)\s*(?:说明|注释|注|标题)?\s*[：:]\s*(.+)$/u
+/** A line that is only a legacy caption label, with no explanation. */
+const CAPTION_LABEL_ONLY = /^(?:图片|照片|图注|图表|流程图|示意图|表格|表|图)\s*(?:说明|注释|注|标题)?\s*[：:]?\s*$/u
+/** Prefix of a caption that may still be arriving in token deltas. */
+const CAPTION_PREFIX_START = /^(?:图片|照片|图注|图表|流程图|流程|流|示意图|示意|示|表格|表|图)/u
 
 function captionLine(value: string | undefined): string | null {
   if (!value) return null
@@ -243,128 +247,12 @@ export function tableToSpeech(block: string[]): string {
   return speech
 }
 
-/** Markdown -> spoken plain text (deterministic, no model). */
-export function cleanForSpeech(raw: string): string {
-  const text = String(raw ?? '').replace(/\r\n?/g, '\n')
-
-  const lines = text.split('\n')
-  const out: string[] = []
-  let pendingCaption: string | null = null
-
-  const flushCaption = (): void => {
-    if (pendingCaption === null) return
-    out.push(pendingCaption)
-    pendingCaption = null
-  }
-
-  /** First non-empty line after a block, if it is a visible caption. */
-  const nextCaption = (from: number, kind: 'any' | 'image' | 'table' = 'any'): { text: string; index: number } | null => {
-    for (let i = from; i < lines.length; i++) {
-      if (!lines[i].trim()) continue
-      const found = kind === 'image'
-        ? imageCaptionLine(lines[i])
-        : kind === 'table'
-          ? tableCaptionLine(lines[i])
-          : captionLine(lines[i])
-      return found === null ? null : { text: found, index: i }
-    }
-    return null
-  }
-
-  /** Keep an already-emitted line when it is a caption for the block below. */
-  const existingCaption = (): boolean => {
-    const last = out[out.length - 1]
-    return last !== undefined && captionLine(last) !== null
-  }
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-
-    // Fenced blocks are never spoken. Visual fences (Mermaid / charts /
-    // flowcharts) may have a caption just before or after the fence.
-    const fence = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line)
-    if (fence) {
-      const marker = fence[1]
-      const lang = fence[2].trim().split(/\s+/u)[0] ?? ''
-      let j = i + 1
-      while (j < lines.length) {
-        const close = new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`, 'u')
-        if (close.test(lines[j])) break
-        j++
-      }
-      if (isVisualFence(lang)) {
-        const after = nextCaption(j + 1)
-        if (pendingCaption !== null) {
-          flushCaption()
-          if (after) j = after.index
-        } else if (!existingCaption()) {
-          if (after) {
-            out.push(after.text)
-            j = after.index
-          }
-        } else if (after) {
-          // The caption before the fence is already spoken; do not repeat it.
-          j = after.index
-        }
-      }
-      pendingCaption = null
-      i = j
-      continue
-    }
-
-    // A hidden caption belongs to the next visual block; if it is followed by
-    // ordinary prose, read the caption as a normal sentence instead.
-    const hidden = dshvComment(line)
-    if (hidden !== null) {
-      pendingCaption = hidden
-      continue
-    }
-
-    if (IMAGE_ONLY_LINE.test(line)) {
-      // An image itself is never spoken. Prefer its own title/alt, otherwise
-      // a visible “图片说明：...” line immediately after it.
-      const after = nextCaption(i + 1, 'image')
-      const inline = stripInline(line).trim()
-      if (pendingCaption !== null) {
-        flushCaption()
-        if (after) i = after.index
-      } else if (inline) {
-        out.push(inline)
-        if (after) i = after.index
-      } else if (after) {
-        out.push(after.text)
-        i = after.index
-      }
-      continue
-    }
-
-    if (TABLE_ROW.test(line)) {
-      const block: string[] = []
-      let j = i
-      while (j < lines.length && TABLE_ROW.test(lines[j])) {
-        block.push(lines[j])
-        j++
-      }
-      // Tables themselves are skipped: pipe rows are unlistenable. A caption
-      // is the only table content that should be voiced, whether it was put
-      // before or after the table.
-      let end = j - 1
-      const after = nextCaption(j, 'table')
-      if (pendingCaption !== null) {
-        flushCaption()
-        if (after) end = after.index
-      } else if (existingCaption()) {
-        if (after) end = after.index
-      } else if (after) {
-        out.push(after.text)
-        end = after.index
-      }
-      i = end
-      continue
-    }
-
-    if (/^\s*([-*_])\1{2,}\s*$/.test(line)) continue // --- / *** / ___
-    let s = line
+function cleanParagraph(lines: string[]): string {
+  const parts: string[] = []
+  for (const rawLine of lines) {
+    if (!rawLine.trim()) continue
+    if (/^\s*([-*_])\1{2,}\s*$/.test(rawLine)) continue // --- / *** / ___
+    let s = rawLine
       .replace(/^\s*>\s?/, '') // blockquote
       .replace(/^\s*#{1,6}\s+/, '') // heading
       .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/, '') // task list
@@ -375,27 +263,384 @@ export function cleanForSpeech(raw: string): string {
     for (const [re, word] of EMOJI_WORDS) s = s.replace(re, word)
     s = s.replace(EMOJI_ALL, '')
     s = s.replace(/[\u200B-\u200D\uFE0F]/g, '')
-    if (s.trim()) {
-      flushCaption()
-      out.push(s.trimEnd())
-    }
+    // A standalone legacy caption is still only its explanation. This is the
+    // compatibility branch, never the primary way to discover a caption.
+    const stripped = captionLine(s)
+    if (stripped !== null) s = stripped
+    if (s.trim()) parts.push(s.trimEnd())
   }
-  flushCaption()
+  return parts.join('\n')
+}
 
+function normalizeSpeech(value: string): string {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}\s]/gu, '')
+}
+
+function bigrams(value: string): Set<string> {
+  const out = new Set<string>()
+  for (let i = 0; i + 1 < value.length; i += 1) out.add(value.slice(i, i + 2))
   return out
+}
+
+function isDuplicateSpeech(a: string, b: string): boolean {
+  const left = normalizeSpeech(a)
+  const right = normalizeSpeech(b)
+  if (!left || !right) return false
+  if (left === right) return true
+  const aGrams = bigrams(left)
+  const bGrams = bigrams(right)
+  if (aGrams.size === 0 || bGrams.size === 0) return false
+  let shared = 0
+  for (const gram of aGrams) if (bGrams.has(gram)) shared += 1
+  return shared / (aGrams.size + bGrams.size - shared) >= 0.8
+}
+
+function dedupeSegments(segments: SpeechSegment[]): SpeechSegment[] {
+  const out: SpeechSegment[] = []
+  for (const segment of segments) {
+    if (segment.kind === 'text' && !segment.text.trim()) continue
+    if (segment.kind === 'visual' && !segment.speechText.trim()) continue
+    const previous = out[out.length - 1]
+    if (previous?.kind === 'visual' && segment.kind === 'text' &&
+        ((segment.legacy && previous.visualKind !== 'table') ||
+         isDuplicateSpeech(previous.speechText, segment.text))) {
+      continue
+    }
+    if (previous?.kind === 'text' && segment.kind === 'visual' &&
+        isDuplicateSpeech(previous.text, segment.speechText)) {
+      continue
+    }
+    out.push(segment)
+  }
+  return out
+}
+
+function captionInfo(line: string): { kind: 'image' | 'table' | 'any'; text: string } | null {
+  const value = line.trim()
+  const image = imageCaptionLine(value)
+  if (image !== null) return { kind: 'image', text: image }
+  const table = tableCaptionLine(value)
+  if (table !== null) return { kind: 'table', text: table }
+  const any = captionLine(value)
+  if (any !== null) return { kind: 'any', text: any }
+  return null
+}
+
+function nextNonBlank(lines: string[], from: number): number {
+  for (let i = from; i < lines.length; i += 1) if (lines[i].trim()) return i
+  return -1
+}
+
+function fenceAt(line: string): { marker: string; lang: string } | null {
+  const match = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line)
+  if (!match) return null
+  return { marker: match[1], lang: match[2].trim().split(/\s+/u)[0] ?? '' }
+}
+
+function fenceEnd(lines: string[], start: number, marker: string): number {
+  const close = new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`, 'u')
+  for (let i = start; i < lines.length; i += 1) if (close.test(lines[i])) return i
+  return lines.length - 1
+}
+
+/**
+ * Parse structural Markdown into a speech plan. It deliberately does not use
+ * a “图片说明”/“表格说明” label as its main signal:
+ * - images use alt/title, `<figure>/<figcaption>`;
+ * - tables use `<caption>` or a legacy caption, never their rows;
+ * - visual fences use a preceding hidden caption or a nearby legacy caption;
+ * - ordinary prose stays ordinary prose.
+ */
+let visualSeq = 0
+
+function nextVisualId(): string {
+  visualSeq += 1
+  return `visual-${visualSeq}`
+}
+
+export function planFromMarkdown(raw: string): SpeechSegment[] {
+  const lines = String(raw ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const segments: SpeechSegment[] = []
+  let paragraph: string[] = []
+  let pendingHidden: string | null = null
+  let pendingTableCaption: string | null = null
+
+  const flushText = (): void => {
+    const text = cleanParagraph(paragraph)
+    paragraph = []
+    if (text) segments.push({ kind: 'text', text })
+  }
+
+  const pushText = (text: string, legacy = false): void => {
+    const cleaned = cleanParagraph([text])
+    if (cleaned) segments.push({ kind: 'text', text: cleaned, ...(legacy ? { legacy: true } : {}) })
+  }
+
+  const pushVisual = (
+    visualKind: VisualKind,
+    speechText: string,
+    meta: Partial<SpeechVisualSegment> = {},
+  ): void => {
+    if (!speechText.trim()) return
+    segments.push({
+      kind: 'visual',
+      visualKind,
+      id: nextVisualId(),
+      speechText: plainCaption(speechText),
+      ...meta,
+      source: meta.source ?? 'author',
+    })
+  }
+
+  const imageAt = (index: number, override?: string): number => {
+    const line = lines[index]
+    const own = stripInline(line).trim()
+    const after = imageCaptionLine(lines[nextNonBlank(lines, index + 1)] ?? '') !== null
+      ? nextNonBlank(lines, index + 1)
+      : -1
+    const afterText = after >= 0 ? imageCaptionLine(lines[after]) : null
+    const speech = own || override || afterText || ''
+    const source: SpeechVisualSegment['source'] = own || override ? 'author' : 'legacy'
+    if (speech) {
+      pushVisual('image', speech, {
+        alt: htmlAttr(line, 'alt') || undefined,
+        title: htmlAttr(line, 'title') || undefined,
+        caption: override ?? afterText ?? undefined,
+        source,
+      })
+    }
+    return after >= 0 ? after : index
+  }
+
+  const tableAt = (index: number, override?: string): number => {
+    let end = index
+    while (end + 1 < lines.length && TABLE_ROW.test(lines[end + 1])) end += 1
+    const afterIndex = nextNonBlank(lines, end + 1)
+    const afterText = afterIndex >= 0 ? tableCaptionLine(lines[afterIndex]) : null
+    const speech = pendingHidden ?? override ?? pendingTableCaption ?? afterText ?? ''
+    const source: SpeechVisualSegment['source'] = pendingHidden || afterText ? 'legacy' : 'author'
+    if (speech) pushVisual('table', speech, {
+      caption: override ?? afterText ?? pendingTableCaption ?? undefined,
+      source,
+    })
+    pendingHidden = null
+    pendingTableCaption = null
+    return afterText !== null ? afterIndex : end
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (!line.trim()) {
+      flushText()
+      continue
+    }
+
+    // HTML figure/figcaption is the semantic image form.
+    if (/^\s*<figure\b/iu.test(line)) {
+      let end = i
+      while (end < lines.length && !/<\/figure\s*>/iu.test(lines[end])) end += 1
+      const block = lines.slice(i, end + 1).join('\n')
+      const img = /<img\b([^>]*)>/iu.exec(block)
+      const caption = /<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/iu.exec(block)
+      const own = img ? imageCaption(htmlAttr(img[1], 'alt'), htmlAttr(img[1], 'title') ? `"${htmlAttr(img[1], 'title')}"` : '') : ''
+      const text = own || (caption ? cleanParagraph([caption[1]]) : '')
+      flushText()
+      if (text) pushVisual('image', text, { caption: caption?.[1], source: 'author' })
+      i = end
+      continue
+    }
+
+    const fence = fenceAt(line)
+    if (fence) {
+      const end = fenceEnd(lines, i + 1, fence.marker)
+      const isVisual = isVisualFence(fence.lang)
+      if (isVisual) {
+        flushText()
+        const afterIndex = nextNonBlank(lines, end + 1)
+        const afterText = afterIndex >= 0 ? captionInfo(lines[afterIndex]) : null
+        const speech = pendingHidden ?? afterText?.text ?? ''
+        const kind: VisualKind = /mermaid|flow|diagram|plantuml|graph/u.test(fence.lang) ? 'diagram' : 'chart'
+        if (speech) pushVisual(kind, speech, {
+          caption: afterText?.text,
+          source: pendingHidden || afterText ? 'legacy' : 'author',
+        })
+        pendingHidden = null
+        i = afterText ? afterIndex : end
+      } else {
+        if (pendingHidden !== null) {
+          flushText()
+          pushText(pendingHidden)
+          pendingHidden = null
+        } else {
+          flushText()
+        }
+        i = end
+      }
+      continue
+    }
+
+    if (IMAGE_ONLY_LINE.test(line)) {
+      flushText()
+      const caption = pendingHidden
+      const end = imageAt(i, caption ?? undefined)
+      pendingHidden = null
+      i = end
+      continue
+    }
+
+    if (TABLE_ROW.test(line)) {
+      flushText()
+      i = tableAt(i)
+      continue
+    }
+
+    const htmlTable = /^\s*<table\b/iu.test(line)
+    if (htmlTable) {
+      let end = i
+      while (end < lines.length && !/<\/table\s*>/iu.test(lines[end])) end += 1
+      const block = lines.slice(i, end + 1).join('\n')
+      const caption = /<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(block)
+      flushText()
+      if (caption) pushVisual('table', cleanParagraph([caption[1]]), { caption: caption[1], source: 'author' })
+      i = end
+      continue
+    }
+
+    const caption = captionInfo(line)
+    if (caption) {
+      const next = nextNonBlank(lines, i + 1)
+      const nextFence = next >= 0 ? fenceAt(lines[next]) : null
+      const nextIsTable = next >= 0 && TABLE_ROW.test(lines[next])
+      const nextIsImage = next >= 0 && IMAGE_ONLY_LINE.test(lines[next])
+      flushText()
+      if (nextIsTable) {
+        i = tableAt(next, caption.text)
+      } else if (nextIsImage) {
+        i = imageAt(next, caption.text)
+      } else if (nextFence && isVisualFence(nextFence.lang)) {
+        const end = fenceEnd(lines, next + 1, nextFence.marker)
+        const kind: VisualKind = /mermaid|flow|diagram|plantuml|graph/u.test(nextFence.lang) ? 'diagram' : 'chart'
+        pushVisual(kind, caption.text, { caption: caption.text, source: 'legacy' })
+        const afterIndex = nextNonBlank(lines, end + 1)
+        i = afterIndex >= 0 && captionInfo(lines[afterIndex]) ? afterIndex : end
+      } else {
+        // A standalone caption without a visual is read as ordinary prose,
+        // minus its label. This keeps old messages working without making the
+        // label the primary detector.
+        pushText(caption.text, true)
+      }
+      continue
+    }
+
+    if (pendingHidden !== null) {
+      flushText()
+      pushText(pendingHidden)
+      pendingHidden = null
+    }
+    paragraph.push(line)
+  }
+
+  if (pendingHidden !== null) {
+    flushText()
+    pushText(pendingHidden)
+    pendingHidden = null
+  }
+  flushText()
+
+  return dedupeSegments(segments)
+}
+
+/** Render a plan into the text the TTS queue consumes. */
+export function renderSpeechPlan(segments: readonly SpeechSegment[]): string {
+  return segments
+    .map((segment) => segment.kind === 'text' ? segment.text : segment.speechText)
+    .filter(Boolean)
     .join('\n')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{2,}/g, '\n')
     .replace(/ +([，。！？；：、,.!?;:])/g, '$1')
     .replace(/^[\s，。！？；：、,.!?;:]+/, '')
     .trim()
-    .split('\n')
-    // A caption line that survived as standalone text must never speak its
-    // own label (“图片说明：…”). Only the explanation after the colon is speech.
-    .map((line) => captionLine(line) ?? line)
-    .join('\n')
-    .trim()
 }
+
+const VISUAL_BLOCKS = new Set(['image', 'table', 'chart', 'diagram', 'visual'])
+
+/** A native visual block is an adapter layer; DSH currently emits Markdown. */
+function segmentFromVisualBlock(block: any): SpeechVisualSegment | null {
+  const type = String(block?.kind ?? block?.type ?? '')
+  if (!VISUAL_BLOCKS.has(type)) return null
+  const visualKind: VisualKind =
+    type === 'visual'
+      ? (['image', 'table', 'chart', 'diagram'].includes(String(block.visualKind))
+          ? String(block.visualKind) as VisualKind
+          : 'image')
+      : type as VisualKind
+  const usable = (value: unknown): string => {
+    const text = plainCaption(String(value ?? ''))
+    if (text.length < 2 || GENERIC_IMAGE_CAPTION.test(text)) return ''
+    if (/^https?:\/\/|^\/[^ ]+|^\.\.[^ ]+/.test(text)) return ''
+    if (/\.(?:png|jpe?g|gif|webp|svg|avif)$/iu.test(text)) return ''
+    return text
+  }
+  const explicit = usable(block.speechText)
+  const summary = usable(block.summary)
+  const caption = usable(captionLine(block.caption) ?? block.caption)
+  const title = usable(block.title)
+  const alt = usable(block.alt)
+  let speechText = ''
+  if (visualKind === 'image') {
+    speechText = explicit || title || alt || caption
+  } else if (visualKind === 'table') {
+    speechText = explicit || summary || caption
+  } else {
+    speechText = explicit || summary || caption || title || alt
+  }
+  if (!speechText) return null
+  return {
+    kind: 'visual',
+    visualKind,
+    id: nextVisualId(),
+    speechText,
+    summary: summary || undefined,
+    caption: caption || undefined,
+    alt: alt || undefined,
+    title: title || undefined,
+    source: 'native',
+  }
+}
+
+/** The caption a streaming visual block should speak, if any. */
+export function visualCaption(block: any): string {
+  return segmentFromVisualBlock(block)?.speechText ?? ''
+}
+
+/** Build one plan from DSH blocks; the single entrance for replay and tests. */
+export function buildSpeechPlan(blocks: readonly any[]): SpeechSegment[] {
+  const segments: SpeechSegment[] = []
+  for (const block of blocks) {
+    if (!block) continue
+    const type = String(block.kind ?? block.type ?? '')
+    if (type === 'tool-call' || type === 'reasoning') continue
+    if (VISUAL_BLOCKS.has(type)) {
+      const segment = segmentFromVisualBlock(block)
+      if (segment) segments.push(segment)
+      continue
+    }
+    if (typeof block.text === 'string' && block.text) {
+      segments.push(...planFromMarkdown(block.text))
+    }
+  }
+  return dedupeSegments(segments)
+}
+
+/** Markdown -> spoken plain text, now through the structured planner. */
+export function cleanForSpeech(raw: string): string {
+  return renderSpeechPlan(planFromMarkdown(raw))
+}
+
 /**
  * Streaming variant of `cleanForSpeech`: hold only an unfinished visual
  * construct (image/table/comment) until it closes, so token-split markup is
@@ -448,11 +693,33 @@ export class SpeechStreamShaper {
   private hold(line: string): boolean {
     if (this.inTable) return true
     if (/^\s*\|/u.test(line)) return true
+    // A single-character token boundary can split “!” from “[” and leak the
+    // raw image markup before IMAGE_ONLY_LINE is recognisable.
+    if (/^\s*!$/u.test(line)) return true
+    if (/^\s*<$/u.test(line)) return true
+    if (/^\s*<(?:f|fi|fig|figu|figur|figure)/iu.test(line)) return true
     const image = line.lastIndexOf('![')
     if (image >= 0 && !/^!\[[^\]]*\]\([^)]*\)/u.test(line.slice(image))) return true
     if (/<img\b[^>]*$/iu.test(line)) return true
     const comment = line.lastIndexOf('<!--')
     if (comment >= 0 && line.indexOf('-->', comment) < 0) return true
+    // Hold an unclosed markdown link; otherwise the sentence splitter can cut
+    // at the dots inside a URL and speak its tail as prose.
+    const open = line.lastIndexOf('[')
+    if (open >= 0) {
+      const close = line.indexOf(']', open)
+      if (close < 0) return true
+      const after = line.slice(close + 1)
+      if (!after) return true
+      if (after.startsWith('(') && after.indexOf(')') < 0) return true
+    }
+    // Hold a partial “图片说明” label until its colon/newline arrives; otherwise
+    // the first token would be spoken as ordinary prose.
+    const trimmed = line.trim()
+    if (!trimmed) return false
+    if (CAPTION_PREFIX_START.test(trimmed) && trimmed.length <= 8 && !/[：:]\s*\S/u.test(trimmed)) {
+      return true
+    }
     return false
   }
 
@@ -464,6 +731,8 @@ export class SpeechStreamShaper {
   }
 
   private shape(line: string): string {
+    // A label with no explanation is only markup; never speak it.
+    if (CAPTION_LABEL_ONLY.test(line.trim())) return ''
     if (
       this.skipNextCaption &&
       (this.skipNextCaption === 'any' ? captionLine(line) !== null : imageCaptionLine(line) !== null)
@@ -544,7 +813,12 @@ export class SpeechStreamShaper {
     if (imageCaption !== null) return imageCaption
     if (tableCaption !== null) return tableCaption
     if (genericCaption !== null) return genericCaption
-    return stripInline(line)
+    // Resolve markdown links before the sentence splitter sees them. A URL
+    // contains dots, so splitting first would speak “com/test)” as a sentence.
+    const links = line
+      .replace(/\[([^\]]*)\]\([^)]*\)/gu, '$1')
+      .replace(/https?:\/\/[^\s<>"']+/gu, '')
+    return stripInline(links)
   }
 }
 

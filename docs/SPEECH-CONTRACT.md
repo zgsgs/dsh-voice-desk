@@ -1,0 +1,129 @@
+# DSH Voice SpeechPlan 契约
+
+> 状态：`.35` 起生效。目标是让语音只读“解释”，不读图片、表格、图表、流程图、URL、术语和中文说明标签；自动朗读和重播必须一致。
+
+## 1. 为什么不再按中文标签剥字符串
+
+真实 DSH 会话的 assistant `content` block 只有 `text`、`tool-call`、`reasoning`，没有原生 `image` / `table` / `chart` block。图片、表格、图表都在 `text` block 的 Markdown 里。
+
+因此，正确做法不是继续扩展“图片说明：”“表格说明：”这类中文标签正则，而是：
+
+1. 把一条消息解析成 **文本段 + 视觉段**；
+2. 视觉段只携带一个 `speechText`，即“给耳朵听的解释”；
+3. 所有入口共用同一个计划：自动流式朗读、手动重播、复制后的纯文本。
+
+## 2. 数据结构
+
+```ts
+type VisualKind = 'image' | 'chart' | 'diagram' | 'table'
+
+interface SpeechTextSegment {
+  kind: 'text'
+  text: string
+  /** 兼容旧输出的后置说明：只参与去重，不单独朗读 */
+  legacy?: boolean
+}
+
+interface SpeechVisualSegment {
+  kind: 'visual'
+  visualKind: VisualKind
+  id: string
+  /** 唯一会被朗读的字段 */
+  speechText: string
+  summary?: string
+  caption?: string
+  alt?: string
+  title?: string
+  source?: 'author' | 'markdown' | 'legacy' | 'native'
+}
+
+type SpeechSegment = SpeechTextSegment | SpeechVisualSegment
+```
+
+核心入口：
+
+- `planFromMarkdown(text): SpeechSegment[]`
+- `buildSpeechPlan(blocks): SpeechSegment[]`
+- `renderSpeechPlan(plan): string`
+- `cleanForSpeech(text): string`
+
+## 3. 视觉段取词优先级
+
+| 类型 | 优先级 |
+| --- | --- |
+| 图片 | `speechText` → `title` → `alt` → `caption` → 跳过 |
+| 图表 / 流程图 | `speechText` → `summary` → `caption` → `title` / `alt` → 跳过 |
+| 表格 | `speechText` → `summary` → `caption` → 跳过 |
+
+约束：
+
+- 表格行、表头、分隔线永远不读。
+- URL、图片地址、Mermaid 源码、代码块永远不读。
+- 不自动推断“最高/最低/第一/最后”。摘要必须由生成端提供，插件不猜数据结论。
+- 没有解释的视觉段直接跳过，不朗读“图片”“表格”“图表”这类占位词。
+- `图片说明：`、`表格说明：`、`图表说明：`、`流程图说明：`、`图注：` 等标签只作为结构标记，不作为朗读内容。
+
+## 4. 生成端应该把解释放在哪里
+
+优先使用语义字段，而不是中文标签：
+
+1. 原生视觉 block：`speechText` 或 `summary`；
+2. 图片：Markdown `title`，例如 `![趋势图](chart.png "销量趋势：下半年回升")`；
+3. 图表 / 流程图：HTML `<figcaption>`，或 `visual` fence 的 `caption`；
+4. 表格：HTML `<caption>`，或表格前/后的 `表格说明：…`（标签会被剥掉，只读解释）；
+5. 兜底：图片 `alt` 只写屏幕阅读器需要的简短说明，不写“图片”二字。
+
+推荐写法：
+
+```md
+![2026 年销量趋势](chart.png "销量趋势：下半年回升，2023 年明显高于 2021 年")
+
+| 年份 | 销量 |
+| --- | --- |
+| 2021 | 120 |
+| 2023 | 300 |
+表格说明：这张表对比 2021 和 2023 年销量，2023 年更高。
+```
+
+不要写成：
+
+```md
+![图片](chart.png)
+图片说明：这是一张图片。
+```
+
+## 5. 去重与后置说明
+
+DSH 可能把视觉 block 和它的说明拆成两个块。规则：
+
+- 视觉段已有 `speechText`，紧随其后的 `图片说明：…` 文本段视为重复，丢弃；
+- 表格后面的 `表格说明：…` 如果是新的解释，保留；如果与表格 `speechText` 重复，丢弃；
+- `图表说明：…` / `流程图说明：…` 作为后置文本段时，按普通文本段处理，标签剥掉，解释保留；
+- 重复判定：NFKC 规范化 + 精确 hash + 中文 bigram Jaccard ≥ 0.8。
+
+## 6. 流式与重播一致性
+
+- 自动朗读：`SpeechStreamShaper` 负责识别图片、表格、图表、链接、说明标签的边界，避免 token 被拆开时把 `![`、`图片说明`、URL 尾部读出来；`SentenceSegmenter` 负责断句；`speechForReply` 再走一次 `cleanForSpeech`。
+- 手动重播：`messageText` → `buildSpeechPlan` → `renderSpeechPlan`。
+- 两条链路必须对同一份 fixture 输出相同的可朗读文本（忽略空白）。
+
+## 7. 测试与 fixtures
+
+- `test/speech-plan.fixtures.json`：20 条真实 DSH `text` block，来自 `session.v4.jsonl.zstd`；包含表格、图片、Mermaid 等。
+- `test/speech-plan.test.mjs`：校验重播、计划、逐字符流式、真实样本、原生视觉 block、`<figure>`。
+- `test/stream-visual.test.mjs`：校验自动朗读与重播一致、重复后置说明被抑制。
+
+门禁：
+
+```bash
+npm run build
+npm test
+node verify-client.mjs
+```
+
+## 8. 已知边界
+
+- DSH 当前不发原生 `image` / `table` / `chart` block；原生分支是适配层，主路径是 Markdown。
+- `planFromMarkdown` 支持常见 Markdown 子集：图片、链接、GFM 表格、HTML table caption、`<figure>/<figcaption>`、`visual` fence、旧式中文说明标签。
+- 复杂嵌套表格、合并单元格、超长 Mermaid 只保证“不读原始内容”，不保证生成摘要。
+- 摘要质量由生成端负责；插件只负责“读哪一段”和“不读哪一段”。

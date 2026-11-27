@@ -1,0 +1,337 @@
+[
+  {
+    "name": "普通段落与标题",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "## 周报\n\n今天完成了登录页的布局调整，并把按钮对齐修好了。"
+      }
+    ],
+    "mustInclude": [
+      "登录页的布局调整",
+      "按钮对齐"
+    ],
+    "mustNotInclude": [
+      "##",
+      "**"
+    ]
+  },
+  {
+    "name": "表格只读说明",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "| 指标 | 数值 |\n| --- | --- |\n| 构建 | 成功 |\n表格说明：构建通过，没有失败用例。"
+      }
+    ],
+    "mustInclude": [
+      "构建通过，没有失败用例"
+    ],
+    "mustNotInclude": [
+      "| 指标 |",
+      "| 构建 |",
+      "| --- |"
+    ]
+  },
+  {
+    "name": "图片只读说明",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "![流程图](https://example.com/a.png)\n图片说明：先登录，再进入工作台。"
+      }
+    ],
+    "mustInclude": [
+      "先登录，再进入工作台"
+    ],
+    "mustNotInclude": [
+      "https://",
+      "example.com",
+      "![",
+      "图片说明"
+    ]
+  },
+  {
+    "name": "流程图围栏只读说明",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "```mermaid\nflowchart LR\nA-->B\n```\n流程图说明：先解析，再校验。"
+      }
+    ],
+    "mustInclude": [
+      "先解析，再校验"
+    ],
+    "mustNotInclude": [
+      "mermaid",
+      "flowchart",
+      "A-->B",
+      "```"
+    ]
+  },
+  {
+    "name": "代码块不读源码",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "```ts\nconst x = 1\n```\n代码执行完后运行测试。"
+      }
+    ],
+    "mustInclude": [
+      "代码执行完后运行测试"
+    ],
+    "mustNotInclude": [
+      "const x",
+      "```"
+    ]
+  },
+  {
+    "name": "链接与邮箱不读地址",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "看 [部署文档](https://example.com/doc)，或发邮件到 dev@example.com。"
+      }
+    ],
+    "mustInclude": [
+      "看 部署文档",
+      "发邮件到"
+    ],
+    "mustNotInclude": [
+      "https://",
+      "example.com",
+      "dev@example.com"
+    ]
+  },
+  {
+    "name": "列表保留条目文字",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "- 第一步：备份配置\n- 第二步：升级版本\n- 第三步：回归测试"
+      }
+    ],
+    "mustInclude": [
+      "第一步：备份配置",
+      "第二步：升级版本",
+      "第三步：回归测试"
+    ],
+    "mustNotInclude": [
+      "- 第一步"
+    ]
+  },
+  {
+    "name": "引用块保留结论",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "> 先确认环境，再开始升级。\n\n升级窗口安排在周五晚上。"
+      }
+    ],
+    "mustInclude": [
+      "先确认环境，再开始升级",
+      "升级窗口安排在周五晚上"
+    ],
+    "mustNotInclude": [
+      "> "
+    ]
+  },
+  {
+    "name": "无说明表格只读结论",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "| 项目 | 状态 |\n| --- | --- |\n| A | 完成 |\n升级完成，接下来观察一天。"
+      }
+    ],
+    "mustInclude": [
+      "升级完成，接下来观察一天"
+    ],
+    "mustNotInclude": [
+      "| 项目 |",
+      "| A |",
+      "| --- |"
+    ]
+  },
+  {
+    "name": "多个视觉块各读说明",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "![架构图](https://example.com/b.png)\n图片说明：请求先进入网关。\n\n| 阶段 | 耗时 |\n| --- | --- |\n| 预热 | 2 秒 |\n表格说明：预热占总耗时最多。"
+      }
+    ],
+    "mustInclude": [
+      "请求先进入网关",
+      "预热占总耗时最多"
+    ],
+    "mustNotInclude": [
+      "https://",
+      "| 阶段 |",
+      "| 预热 |",
+      "图片说明",
+      "表格说明"
+    ]
+  },
+  {
+    "name": "HTML 表格只读说明",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "<table><tr><td>旧版本</td><td>失败</td></tr></table>\n表格说明：旧版本已经停止使用。"
+      }
+    ],
+    "mustInclude": [
+      "旧版本已经停止使用"
+    ],
+    "mustNotInclude": [
+      "<table>",
+      "旧版本</td>",
+      "表格说明"
+    ]
+  },
+  {
+    "name": "figure 说明作为正文",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "<figure><img src=\"c.png\" alt=\"图\"><figcaption>流程图说明：先读取输入，再输出结果。</figcaption></figure>"
+      }
+    ],
+    "mustInclude": [
+      "先读取输入，再输出结果"
+    ],
+    "mustNotInclude": [
+      "<figure>",
+      "<img",
+      "流程图说明"
+    ]
+  },
+  {
+    "name": "同名说明只读一次",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "![界面](https://example.com/d.png)\n图片说明：设置页可以按插件开关。\n\n图片说明：设置页可以按插件开关。"
+      }
+    ],
+    "mustInclude": [
+      "设置页可以按插件开关"
+    ],
+    "mustNotInclude": [
+      "https://",
+      "图片说明"
+    ]
+  },
+  {
+    "name": "图表说明",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "```chart\n{\"type\":\"line\",\"data\":[1,2,3]}\n```\n图表说明：延迟在下半年回落。"
+      }
+    ],
+    "mustInclude": [
+      "延迟在下半年回落"
+    ],
+    "mustNotInclude": [
+      "```",
+      "\"type\":\"line\""
+    ]
+  },
+  {
+    "name": "长段落与粗体",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "这次发布的关键是**先验证再上线**。验证范围包括登录、导出和通知三条主链路，任何一条失败都停止发布。"
+      }
+    ],
+    "mustInclude": [
+      "先验证再上线",
+      "登录、导出和通知三条主链路"
+    ],
+    "mustNotInclude": [
+      "**"
+    ]
+  },
+  {
+    "name": "行内代码保留命令",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "运行 `npm test` 后通过，再执行 `npm run build`。"
+      }
+    ],
+    "mustInclude": [
+      "运行 npm test 后通过",
+      "npm run build"
+    ],
+    "mustNotInclude": [
+      "`"
+    ]
+  },
+  {
+    "name": "状态表情转为文字",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "✅ 构建通过，❌ 旧版本失败。"
+      }
+    ],
+    "mustInclude": [
+      "完成",
+      "构建通过",
+      "失败"
+    ],
+    "mustNotInclude": [
+      "✅",
+      "❌"
+    ]
+  },
+  {
+    "name": "英文句子默认保留",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "Build passed. 下一步准备发布。"
+      }
+    ],
+    "mustInclude": [
+      "Build passed",
+      "下一步准备发布"
+    ],
+    "mustNotInclude": []
+  },
+  {
+    "name": "纯链接行不朗读",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "https://example.com/release\n\n发布说明已经写好。"
+      }
+    ],
+    "mustInclude": [
+      "发布说明已经写好"
+    ],
+    "mustNotInclude": [
+      "https://",
+      "example.com"
+    ]
+  },
+  {
+    "name": "数字与百分比",
+    "blocks": [
+      {
+        "type": "text",
+        "text": "本次构建耗时 42 秒，成功率 98.5%，共有 37 个文件通过检查。"
+      }
+    ],
+    "mustInclude": [
+      "42 秒",
+      "98.5%",
+      "37 个文件"
+    ],
+    "mustNotInclude": []
+  }
+]

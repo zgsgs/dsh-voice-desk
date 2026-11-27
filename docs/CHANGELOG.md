@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.35] — 2026-11-27
+
+### Changed
+
+- 朗读主路径改为结构化 `SpeechPlan`：一条消息解析成“文本段 + 视觉段”，视觉段只携带 `speechText`，不再靠中文标签正则逐条剥字符串。
+- 新增 `planFromMarkdown`、`buildSpeechPlan`、`renderSpeechPlan`；`cleanForSpeech` 与 `message-text.ts` 共用同一套计划，自动朗读和重播走同一份结构。
+- Markdown 侧支持图片 `alt/title`、`<figure>/<figcaption>`、HTML table `<caption>`、GFM 表格、`visual` fence、旧式 `图片说明/表格说明/图表说明/流程图说明`。
+- 视觉取词优先级固定：图片 `speechText → title → alt → caption → 跳过`；图表/流程图 `speechText → summary → caption → title/alt → 跳过`；表格 `speechText → summary → caption → 跳过`。
+- 表格行、表头、分隔线、URL、Mermaid 源码、代码块不进入语音；表格摘要不由插件猜“最高/最低”，必须由生成端提供。
+- 流式整形器补齐边界：逐字符切分时不再把 `![`、`图片说明`、`流程`、URL 尾部或链接 `com/test)` 读出来；表格后方的 `图表说明` 与表格自身说明不再误去重。
+- 新增 [docs/SPEECH-CONTRACT.md](./SPEECH-CONTRACT.md)，明确生成端应把解释放在 `speechText/summary/title/caption/figcaption` 的哪一层。
+
+### Tests
+
+- 新增 `test/speech-plan.test.mjs` 与 `test/speech-plan.fixtures.json`：20 条真实 DSH `text` block（来自 `session.v4.jsonl.zstd`），覆盖表格、图片、Mermaid、长回复。
+- 新增逐字符流式、重播一致性、原生视觉 block 优先级、`<figure>` caption 用例。
+- `npm run build && npm test && node verify-client.mjs` 全绿：host 用例全过，vitest 100 例全过。
+
 ## [0.8.2-desk.34] — 2026-11-27
 
 ### Fixed
