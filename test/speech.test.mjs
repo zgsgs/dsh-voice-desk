@@ -25,15 +25,58 @@ function assert(cond, label, extra) {
   assert(out.includes('就这些'), 'text after fence kept', out)
 }
 
-// 3. table becomes a comparison sentence, never pipes
+// 2b. image title/alt is read only when descriptive
 {
-  const out = cleanForSpeech('| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n| 2023 | 300 |')
-  assert(!out.includes('|'), 'table pipes removed', out)
-  assert(out.includes('销量') && out.includes('2023') && out.includes('300'), 'table reads top row', out)
-  assert(!out.includes('2021'), 'non-top rows not enumerated', out)
+  const out = cleanForSpeech('看这张图：![2026 年销量趋势，下半年回升](chart.png "销量趋势：上半年平，下半年回升") 就这些。')
+  assert(out.includes('销量趋势：上半年平，下半年回升'), 'image hover title read', out)
+  assert(!out.includes('![ ') && !out.includes('chart.png'), 'image markup removed', out)
+  const generic = cleanForSpeech('看这张图：![chart](chart.png) 就这些。')
+  assert(!generic.includes('chart'), 'generic image alt skipped', generic)
 }
 
-// 4. table without a numeric column lists first-column labels
+// 2b2. HTML image alt/title is read when descriptive
+{
+  const out = cleanForSpeech('看这张图：<img alt="2026 年销量趋势" title="销量趋势：下半年回升" src="chart.png"> 就这些。')
+  assert(out.includes('销量趋势：下半年回升'), 'html image title read', out)
+  assert(!out.includes('<img') && !out.includes('chart.png'), 'html image tag removed', out)
+}
+
+// 2c. Mermaid / flowchart is skipped, its caption is read
+{
+  const out = cleanForSpeech('流程如下：\n<!-- dshv: 流程图说明：先解析，再校验，最后写回。 -->\n```mermaid\nflowchart TD\nA-->B\n```\n后面。')
+  assert(out.includes('先解析') && out.includes('最后写回'), 'mermaid caption read', out)
+  assert(!out.includes('flowchart') && !out.includes('A-->B'), 'mermaid body skipped', out)
+}
+
+// 3. bare table is skipped: pipe rows are not spoken at all
+{
+  const out = cleanForSpeech('结论如下。\n| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n| 2023 | 300 |\n下一步。')
+  assert(!out.includes('|'), 'table pipes removed', out)
+  assert(!out.includes('销量') && !out.includes('2023'), 'bare table skipped', out)
+  assert(out.includes('结论如下') && out.includes('下一步'), 'surrounding prose kept', out)
+}
+
+// 3b. hidden dshv caption replaces the table
+{
+  const out = cleanForSpeech('前面。\n<!-- dshv: 这张表对比 2021 和 2023 年销量，2023 年更高。 -->\n| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n| 2023 | 300 |\n后面。')
+  assert(out.includes('2023 年更高'), 'hidden table caption read', out)
+  assert(!out.includes('|') && !out.includes('120'), 'table body skipped', out)
+}
+
+// 3c. visible caption line before a table is the only table text spoken
+{
+  const out = cleanForSpeech('前面。\n表格说明：这张表对比 2021 和 2023 年销量。\n| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |')
+  assert(out.includes('表格说明'), 'visible table caption kept', out)
+  assert(!out.includes('120') && !out.includes('|'), 'visible caption table body skipped', out)
+}
+
+// 3d. a caption line after the table is not duplicated
+{
+  const out = cleanForSpeech('| a | b |\n| --- | --- |\n| 1 | 2 |\n表格说明：这是表后说明。\n后面。')
+  assert(out === '这是表后说明。\n后面。', 'post-table caption read once', out)
+}
+
+// 4. tableToSpeech remains available as an explicit helper
 {
   const out = tableToSpeech(['| 项目 | 状态 |', '| --- | --- |', '| 登录 | 完成 |', '| 支付 | 待定 |'])
   assert(out.includes('登录') && out.includes('支付'), 'categorical table lists labels', out)

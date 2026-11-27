@@ -17,4 +17,13 @@ describe('assistantText', () => {
   it('ignores empty and non-text blocks', () => {
     expect(assistantText([{ kind: 'reasoning', text: '思考' }, { kind: 'text', text: '' }])).toBe('')
   })
+
+  it('reads descriptive image and chart captions only', () => {
+    expect(assistantText([
+      { type: 'text', text: '前面' },
+      { type: 'image', alt: '2026 年销量趋势图' },
+      { type: 'image', alt: 'chart' },
+      { type: 'chart', caption: '图表说明：下半年回升。' },
+    ])).toBe('前面\n2026 年销量趋势图\n图表说明：下半年回升。')
+  })
 })

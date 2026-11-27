@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.31] — 2026-11-27
+
+### Changed
+
+- 朗读默认跳过表格行、图片、Mermaid/图表/流程图代码，不再把表格压成“最高/最低”句子。
+- 图片优先读 Markdown title（hover），其次读描述性 alt；支持 HTML `<img alt/title>`；`chart`、`image`、`图片` 等通用 alt 跳过。
+- 表格/图表/Mermaid 支持说明文字：前一行 `<!-- dshv: ... -->`，或前/后一行 `表格说明：`、`图表说明：`、`流程图说明：`。有说明只读说明，不读内容本身。
+- `assistantText` 识别 `image`/`chart`/`diagram`/`figure` 块，按需读 caption，供重播使用。
+
+### Tests
+
+- 新增裸表格跳过、隐藏/可见说明、图片 title/alt、通用 alt、HTML img、Mermaid 说明、表后说明不重复等用例；全量 97 例通过。
+
 ## [0.8.2-desk.30] — 2026-11-27
 
 ### Added

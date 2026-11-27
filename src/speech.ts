@@ -40,6 +40,11 @@ const EMOJI_ALL = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictogra
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 const TABLE_SEP_CELL = /^:?-{2,}:?$/
 
+/** Fenced visual blocks: skip the diagram itself, read its caption if any. */
+const VISUAL_FENCE_LANGS = new Set([
+  'mermaid', 'chart', 'charts', 'graph', 'flow', 'flowchart', 'plantuml',
+  'vega', 'vega-lite', 'echarts', 'diagram', 'svg',
+])
 /**
  * Noise that must never be spoken: links (with or without a scheme), e-mail
  * addresses and local file paths. Reading them character by character is both
@@ -67,15 +72,70 @@ const NOISE: Array<[RegExp, string]> = [
   [/\b[A-Za-z]:\\[^\s<>"'，。；、）]*/gu, ''],
 ]
 
+/** Generic image labels are not captions; reading them adds no information. */
+const GENERIC_IMAGE_CAPTION = /^(?:image|img|photo|picture|chart|graph|diagram|screenshot|图片|图像|照片|图表|表格|示意图|流程图|截图|图\s*\d+|表\s*\d+)$/iu
+
+function plainCaption(value: string): string {
+  return value
+    .replace(/[`*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Use the image title (hover) first, then a descriptive alt text. */
+export function imageCaption(alt: string, destination: string): string {
+  const titleMatch = /(?:^|\s)(?:"([^"]*)"|'([^']*)'|“([^”]*)”)\s*$/u.exec(destination)
+  const title = plainCaption(titleMatch?.[1] ?? titleMatch?.[2] ?? titleMatch?.[3] ?? '')
+  const altText = plainCaption(alt)
+  for (const candidate of [title, altText]) {
+    if (candidate.length < 2) continue
+    if (GENERIC_IMAGE_CAPTION.test(candidate)) continue
+    if (/^https?:\/\/|^\/[^ ]+|^\.\.[^ ]+/.test(candidate)) continue
+    if (/\.(?:png|jpe?g|gif|webp|svg|avif)$/iu.test(candidate)) continue
+    return candidate
+  }
+  return ''
+}
+
+/** A visible caption line directly before/after a visual block. */
+const CAPTION_LINE = /^(?:表格|图表|流程图|示意图|图片|照片|图|表)\s*(?:说明|注释|注|标题)?\s*[：:]\s*(.+)$/u
+
+function captionLine(value: string | undefined): string | null {
+  if (!value) return null
+  const match = CAPTION_LINE.exec(value.trim())
+  return match?.[1]?.trim() || null
+}
+
+/** Hidden caption written by the generator: <!-- dshv: ... --> */
+function dshvComment(line: string): string | null {
+  const match = /^\s*<!--\s*dshv(?:oice)?\s*:\s*(.*?)\s*-->\s*$/iu.exec(line)
+  return match?.[1]?.trim() || null
+}
+
+function isVisualFence(lang: string): boolean {
+  return VISUAL_FENCE_LANGS.has(lang.toLowerCase())
+}
+
+function htmlAttr(attrs: string, name: string): string {
+  const re = new RegExp(`${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'iu')
+  const m = re.exec(attrs)
+  return m?.[1] ?? m?.[2] ?? ''
+}
+
 function stripInline(s: string): string {
   let out = s
+    .replace(/<img\b([^>]*)>/giu, (_all, attrs: string) => {
+      const title = htmlAttr(attrs, 'title')
+      return imageCaption(htmlAttr(attrs, 'alt'), title ? `"${title}"` : '')
+    })
     .replace(/`([^`]*)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
     .replace(/\*([^*\n]+)\*/g, '$1')
     .replace(/_([^_\n]+)_/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_all, alt: string, destination: string) =>
+      imageCaption(alt, destination))
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
   for (const [re, replacement] of NOISE) out = out.replace(re, replacement)
   // Trailing punctuation left behind by a removed link ("见 github.com/a。").
@@ -156,15 +216,72 @@ export function tableToSpeech(block: string[]): string {
 
 /** Markdown -> spoken plain text (deterministic, no model). */
 export function cleanForSpeech(raw: string): string {
-  let text = String(raw ?? '').replace(/\r\n?/g, '\n')
-
-  // Fenced code: content is not speech material.
-  text = text.replace(/```[\s\S]*?```/g, '\n').replace(/~~~[\s\S]*?~~~/g, '\n')
+  const text = String(raw ?? '').replace(/\r\n?/g, '\n')
 
   const lines = text.split('\n')
   const out: string[] = []
+  let pendingCaption: string | null = null
+
+  const flushCaption = (): void => {
+    if (pendingCaption === null) return
+    out.push(pendingCaption)
+    pendingCaption = null
+  }
+
+  /** First non-empty line after a block, if it is a visible caption. */
+  const nextCaption = (from: number): { text: string; index: number } | null => {
+    for (let i = from; i < lines.length; i++) {
+      if (!lines[i].trim()) continue
+      const found = captionLine(lines[i])
+      return found === null ? null : { text: found, index: i }
+    }
+    return null
+  }
+
+  /** Keep an already-emitted line when it is a caption for the block below. */
+  const existingCaption = (): boolean => {
+    const last = out[out.length - 1]
+    return last !== undefined && captionLine(last) !== null
+  }
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
+
+    // Fenced blocks are never spoken. Visual fences (Mermaid / charts /
+    // flowcharts) may have a caption just before or after the fence.
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line)
+    if (fence) {
+      const marker = fence[1]
+      const lang = fence[2].trim().split(/\s+/u)[0] ?? ''
+      let j = i + 1
+      while (j < lines.length) {
+        const close = new RegExp(`^\\s*${marker[0]}{${marker.length},}\\s*$`, 'u')
+        if (close.test(lines[j])) break
+        j++
+      }
+      if (isVisualFence(lang)) {
+        if (pendingCaption !== null) flushCaption()
+        else if (!existingCaption()) {
+          const after = nextCaption(j + 1)
+          if (after) {
+            out.push(after.text)
+            j = after.index
+          }
+        }
+      }
+      pendingCaption = null
+      i = j
+      continue
+    }
+
+    // A hidden caption belongs to the next visual block; if it is followed by
+    // ordinary prose, read the caption as a normal sentence instead.
+    const hidden = dshvComment(line)
+    if (hidden !== null) {
+      pendingCaption = hidden
+      continue
+    }
+
     if (TABLE_ROW.test(line)) {
       const block: string[] = []
       let j = i
@@ -172,11 +289,21 @@ export function cleanForSpeech(raw: string): string {
         block.push(lines[j])
         j++
       }
-      const speech = tableToSpeech(block)
-      if (speech) out.push(speech)
-      i = j - 1
+      // Tables themselves are skipped: pipe rows are unlistenable. A caption
+      // is the only table content that should be voiced.
+      let end = j - 1
+      if (pendingCaption !== null) flushCaption()
+      else if (!existingCaption()) {
+        const after = nextCaption(j)
+        if (after) {
+          out.push(after.text)
+          end = after.index
+        }
+      }
+      i = end
       continue
     }
+
     if (/^\s*([-*_])\1{2,}\s*$/.test(line)) continue // --- / *** / ___
     let s = line
       .replace(/^\s*>\s?/, '') // blockquote
@@ -189,8 +316,12 @@ export function cleanForSpeech(raw: string): string {
     for (const [re, word] of EMOJI_WORDS) s = s.replace(re, word)
     s = s.replace(EMOJI_ALL, '')
     s = s.replace(/[\u200B-\u200D\uFE0F]/g, '')
-    if (s.trim()) out.push(s.trimEnd())
+    if (s.trim()) {
+      flushCaption()
+      out.push(s.trimEnd())
+    }
   }
+  flushCaption()
 
   return out
     .join('\n')
@@ -200,7 +331,6 @@ export function cleanForSpeech(raw: string): string {
     .replace(/^[\s，。！？；：、,.!?;:]+/, '')
     .trim()
 }
-
 const CJK_RE = /[\u4e00-\u9fff]/gu
 
 /** A sentence that carries Latin letters but no Chinese: speakable? No. */
