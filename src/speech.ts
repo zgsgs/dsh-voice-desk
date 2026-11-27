@@ -8,6 +8,8 @@
  * deltas, so first playback and manual replay speak the same text.
  */
 
+import briefRules from './brief-rules.zh.json' with { type: 'json' }
+
 export interface SpeechOptions {
   /** Strip Markdown before speaking (default true). */
   clean?: boolean
@@ -1142,22 +1144,36 @@ function spokenSentences(value: string): string[] {
     .filter(Boolean)
 }
 
+function hasAnyWord(text: string, words: readonly string[]): boolean {
+  return words.some((word) => word && text.includes(word))
+}
+
+function startsWithWord(text: string, words: readonly string[]): boolean {
+  const value = text.trimStart()
+  return words.some((word) => word && value.startsWith(word))
+}
+
+function wordStartPattern(words: readonly string[]): RegExp {
+  const escaped = words
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+  return new RegExp(`^(?:${escaped.join('|')})[，,、\\s]+`, 'iu')
+}
+
+const ACK_PREFIX = wordStartPattern(briefRules.sentence.ackPrefixWords)
+
 function briefSentenceScore(text: string, index: number, total: number): number {
   let score = 0
-  if (/结论|总结|最终|所以|因此|核心|关键|发现|原因|说明|意味着/u.test(text)) score += 5
-  if (/^(?:结果|结果是|结果如下)|结果[：:]/u.test(text)) score += 5
-  if (/最好|最高|最低|排名|顺序|优先|第一/u.test(text)) score += 3
-  if (/没有|未|不能|失败|风险|注意|问题|限制|缺口|还没/u.test(text)) score += 3
-  if (/建议|需要|可以|必须|不要|选|推荐/u.test(text)) score += 2
-  if (/已改好|已完成|已经.*(?:改|完成|发布)/u.test(text)) score += 5
-  if (/构建|测试|通过/u.test(text)) score += 4
-  if (/完成|发布|上线|提交|修复|部署/u.test(text)) score += 3
-  if (/版本|文件|接口|配置|插件|测试|构建|通过|修复|发布|完成|延迟|成本|错误/u.test(text)) score += 2
+  // Wording lives in brief-rules.zh.json; this function only applies weights.
+  for (const cue of briefRules.sentence.cues) {
+    if (hasAnyWord(text, cue.words)) score += cue.weight
+  }
   if (/\d/u.test(text)) score += 1
   if ([...text].length >= 14) score += 1
   if (index === total - 1) score += 1
-  if (/^(?:下一步|接下来|建议)/u.test(text)) score -= 2
-  if (/^(?:好|好的|可以|行|收到|知道了|明白|没问题|嗯|OK)/u.test(text)) score -= 3
+  if (startsWithWord(text, briefRules.sentence.nextWords)) score -= 2
+  if (startsWithWord(text, briefRules.sentence.ackPrefixWords)) score -= 3
   if (/[？?]$/u.test(text)) score -= 1
   if ([...text].length < 8) score -= 2
   return score
@@ -1168,15 +1184,15 @@ function briefSentenceScore(text: string, index: number, total: number): number 
  * sentence. Many model replies open with “好/收到/我先看看”; that opener is
  * meta, while the conclusion or caveat sits later.
  */
-function briefSentences(value: string, maxSentences = 2, maxChars = 160): string {
+function briefSentences(value: string, maxSentences = briefRules.brief.maxSentences, maxChars = briefRules.brief.maxChars): string {
   const raw = spokenSentences(value)
-    .map((sentence) => sentence.replace(/^(?:好|好的|可以|行|收到|知道了|明白|没问题|嗯|OK)[，,、\s]+/iu, '').trim())
+    .map((sentence) => sentence.replace(ACK_PREFIX, '').trim())
     .filter((sentence) =>
       sentence &&
       !/^[#|>`]/u.test(sentence) &&
       // Next actions are appended after ranking/captions; don't let them
       // jump into the headline and push the ranking later.
-      !/^(?:建议|下一步|接下来|需要|你可以|请)/u.test(sentence),
+      !startsWithWord(sentence, briefRules.sentence.excludeLeadWords),
     )
   const candidates = raw.map((text, index) => ({
     text,
@@ -1194,8 +1210,8 @@ function briefSentences(value: string, maxSentences = 2, maxChars = 160): string
   // A caveat is often the only sentence that changes what the user should do.
   // Keep it even when a later “注意/下一步” sentence scores higher.
   const caveat = candidates.find((candidate) =>
-    /不过|但是|但|还没|尚未|没有|未|不能|失败|限制|风险|问题/u.test(candidate.text) &&
-    candidate.score >= 3,
+    hasAnyWord(candidate.text, briefRules.sentence.caveatWords) &&
+    candidate.score >= briefRules.brief.caveatMinScore,
   )
   if (caveat) pushCandidate(caveat)
   for (const candidate of candidates) {
@@ -1203,7 +1219,9 @@ function briefSentences(value: string, maxSentences = 2, maxChars = 160): string
     if (!pushCandidate(candidate) && picked.length > 0) break
   }
   // Fall back to the first sentence only when every sentence is tiny/meta.
-  if (picked.length === 0 && raw.length > 0) picked.push({ text: raw[0], index: 0, score: 0 })
+  if (picked.length === 0 && raw.length > 0 && briefRules.brief.fallbackFirstSentence) {
+    picked.push({ text: raw[0], index: 0, score: 0 })
+  }
   return picked.sort((a, b) => a.index - b.index).map((item) => item.text).join('')
 }
 
@@ -1224,6 +1242,17 @@ function tableCells(line: string): string[] {
 }
 
 interface RankedRow { label: string; raw: string; n: number }
+
+function formatTemplate(template: string, values: Record<string, string>): string {
+  return template.replace(/\{(\w+)\}/gu, (whole, key: string) => values[key] ?? whole)
+}
+
+function rankedItem(row: RankedRow): string {
+  return formatTemplate(briefRules.table.item, {
+    label: row.label,
+    raw: row.raw ? `（${row.raw}）` : '',
+  })
+}
 
 /**
  * A GFM table is evidence, but its ranking is information. Only brief mode
@@ -1265,7 +1294,7 @@ export function tableRankingSpeech(raw: string): string {
 
     const ranked: RankedRow[] = rows
       .map((cells) => ({
-        label: stripInline(cells[0] ?? '') || '第一项',
+        label: stripInline(cells[0] ?? '') || briefRules.table.defaultLabel,
         raw: stripInline(cells[bestCol] ?? ''),
         n: briefNumber(cells[bestCol] ?? '') as number,
       }))
@@ -1273,20 +1302,35 @@ export function tableRankingSpeech(raw: string): string {
       .sort((a, b) => b.n - a.n)
     if (ranked.length < 2) continue
 
-    const metric = stripInline(header[bestCol] ?? '') || '数值'
+    const metric = stripInline(header[bestCol] ?? '') || briefRules.table.defaultMetric
     const high = ranked[0]
     const low = ranked[ranked.length - 1]
-    const order = ranked.slice(0, 3).map((row) => `${row.label}${row.raw ? `（${row.raw}）` : ''}`).join('、')
-    const lowerBetter = /延迟|耗时|时间|成本|错误|失败|内存|占用/u.test(metric)
-    const higherBetter = /得分|评分|分数|准确|正确|通过|成功|销量|营收|收益|满意度|覆盖|命中/u.test(metric)
+    const order = ranked.slice(0, 3).map(rankedItem).join('、')
+    const lowerBetter = hasAnyWord(metric, briefRules.table.lowerWords)
+    const higherBetter = hasAnyWord(metric, briefRules.table.higherWords)
     if (lowerBetter) {
-      const bestOrder = ranked.slice().reverse().slice(0, 3).map((row) => `${row.label}${row.raw ? `（${row.raw}）` : ''}`).join('、')
-      return `按${metric}，最好的是${low.label}（${low.raw}），最高的是${high.label}（${high.raw}）；前三名是${bestOrder}。`
+      const bestOrder = ranked.slice().reverse().slice(0, 3).map(rankedItem).join('、')
+      return formatTemplate(briefRules.table.rankLower, {
+        metric,
+        best: rankedItem(low),
+        high: rankedItem(high),
+        bestOrder,
+      })
     }
     if (higherBetter) {
-      return `按${metric}，最好的是${high.label}（${high.raw}），最低的是${low.label}（${low.raw}）；前三名是${order}。`
+      return formatTemplate(briefRules.table.rankHigher, {
+        metric,
+        best: rankedItem(high),
+        low: rankedItem(low),
+        order,
+      })
     }
-    return `按${metric}从高到低：${order}；最高的是${high.label}（${high.raw}），最低的是${low.label}（${low.raw}）。`
+    return formatTemplate(briefRules.table.rankNeutral, {
+      metric,
+      order,
+      high: rankedItem(high),
+      low: rankedItem(low),
+    })
   }
   return ''
 }
@@ -1306,11 +1350,11 @@ export function buildVoiceBrief(raw: string): string {
   const clean = cleanForSpeech(source)
   if (!clean && !ranking) return ''
   // A one-line answer is already a brief; don't summarize it into a fragment.
-  if (clean && !ranking && [...clean].length <= 80 &&
+  if (clean && !ranking && [...clean].length <= briefRules.brief.oneLineMaxChars &&
       !/^\s*[-*+]\s+/mu.test(source) && !/^\s*\|/mu.test(source)) return clean
 
   const plan = planFromMarkdown(source)
-  const headline = briefSentences(clean, 2, 160)
+  const headline = briefSentences(clean)
   const captions = plan
     .filter((segment) => segment.kind === 'visual' && segment.visualKind !== 'table')
     .map((segment) => (segment as unknown as { speechText: string }).speechText)
@@ -1320,15 +1364,13 @@ export function buildVoiceBrief(raw: string): string {
     .filter((line) =>
       line &&
       !/[0-9]/u.test(line) && // numbers are evidence; keep them on screen
-      !/^\s*(?:图片|表格|图表|流程图|示意图|图|表)\s*(?:说明|注释|注|标题)?\s*[：:]/u.test(line) &&
-      /^(?:先|再|然后|打开|修改|运行|配置|检查|确认|点击|设置|部署|上线|备份|回滚|观察|记录|补充|删除|新建|重启)/u.test(line),
+      captionLine(line) === null &&
+      startsWithWord(line, briefRules.bullets.actionWords),
     )
   const sentences = spokenSentences(clean)
-  const next = sentences.find((sentence) =>
-    /^(?:建议|下一步|接下来|需要|你可以|请)/u.test(sentence),
-  ) ?? sentences.find((sentence) =>
-    /^(?:如果|注意|风险|结论是|因此)/u.test(sentence),
-  ) ?? ''
+  const next = sentences.find((sentence) => startsWithWord(sentence, briefRules.sentence.nextWords))
+    ?? sentences.find((sentence) => startsWithWord(sentence, briefRules.sentence.nextFallbackWords))
+    ?? ''
 
   const parts: string[] = []
   const push = (value: string, skipDuplicate = true): void => {
@@ -1339,15 +1381,15 @@ export function buildVoiceBrief(raw: string): string {
   }
   push(headline)
   if (ranking) push(ranking)
-  else captions.slice(0, 2).forEach((caption) => push(caption))
-  if (narrativeBullets.length > 0) narrativeBullets.slice(0, 2).forEach((line) => push(line))
+  else captions.slice(0, briefRules.brief.maxCaptions).forEach((caption) => push(caption))
+  if (narrativeBullets.length > 0) narrativeBullets.slice(0, briefRules.brief.maxNarrativeBullets).forEach((line) => push(line))
   if (next) push(next)
 
   const brief = parts.join(' ').replace(/\s+/gu, ' ').trim()
-  if ([...brief].length <= 220) return brief || ranking || clean
-  const hard = [...brief].slice(0, 220).join('')
+  if ([...brief].length <= briefRules.brief.maxBriefChars) return brief || ranking || clean
+  const hard = [...brief].slice(0, briefRules.brief.maxBriefChars).join('')
   const cut = Math.max(...['。', '！', '？', '；', '，', ',', ';'].map((mark) => hard.lastIndexOf(mark)))
-  return cut >= 80 ? hard.slice(0, cut + 1) : hard
+  return cut >= briefRules.brief.hardCutMinChars ? hard.slice(0, cut + 1) : hard
 }
 
 /** What to synthesize for a completed turn: the cleaned full reply. */

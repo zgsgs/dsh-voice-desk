@@ -99,6 +99,12 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.8.2-desk.36.2
+
+- 简报语言规则迁到 `src/brief-rules.zh.json`，包含 role/权重、开场词、限制词、指标方向、动作词与播报模板。
+- `speech.ts` 不再内联中文关键词，只做通用句法判断与权重累加。
+- 行为与 `.36.1` 一致；新增语言加 `brief-rules.<locale>.json`。
+
 ## 0.8.2-desk.36.1
 
 - 简报选句从“第一句”改为按结论/结果/限制/下一步打分；寒暄开头不再单独成为摘要。

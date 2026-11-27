@@ -3,7 +3,7 @@
 // with runtime deps (msedge-tts) external.
 
 import { build } from 'esbuild'
-import { mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync } from 'node:fs'
 
 const PKG_ID = '@zgsgs/dsh-voice'
 
@@ -94,3 +94,8 @@ for (const [entry, outfile] of [
     logLevel: 'silent',
   })
 }
+
+// Language data stays a plain JSON file in lib/ for the test surface, so
+// wording is editable as data rather than inline in scoring code. The host
+// bundle inlines the same file at build time.
+copyFileSync('src/brief-rules.zh.json', 'lib/brief-rules.zh.json')

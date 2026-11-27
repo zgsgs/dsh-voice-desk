@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.36.2] — 2026-11-28
+
+### Changed
+
+- 语音简报的语言规则从 `speech.ts` 迁到 `src/brief-rules.zh.json`：结论/结果/提醒/下一步等 role 与权重、开场词、限制词、指标方向词、动作词、句数/字数预算都在数据文件里。
+- `speech.ts` 只保留通用判断：句长、问句、数字、位置，以及按 role/weight 累加；不再内联中文关键词正则。
+- 表格排名的播报模板也外置为 `table.rankLower / rankHigher / rankNeutral / item`。
+- `build.mjs` 把规则 JSON 复制到 `lib/`，测试面直接读取；host bundle 在构建时内联。
+- 后续新增语言只需增加 `brief-rules.<locale>.json`，不改打分逻辑。
+
+### Tests
+
+- 行为与 `.36.1` 保持一致；`test/voice-brief.test.mjs` 15 组全过，`npm test` 101 例全过，`node verify-client.mjs` 全绿。
+
 ## [0.8.2-desk.36.1] — 2026-11-28
 
 ### Fixed

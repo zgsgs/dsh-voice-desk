@@ -15,6 +15,7 @@
 - 短回复（≤80 字、无列表/表格）直接保留原文，不要压成残句。
 - 表格排名只对明确数值表做确定性排序，不猜数据结论；区间值（`35–40`、`4–6`）不参与排名；指标方向见 `tableRankingSpeech`。
 - 简报选句按结论/结果/限制/下一步打分，不机械取第一句；开场寒暄降权，限制句强制保留。
+- 简报的语言数据在 `src/brief-rules.zh.json`：role + weight + words、开场/限制/下一步词、指标方向词、动作词、播报模板。`speech.ts` 不内联这些词表；新增语言只加 `brief-rules.<locale>.json`。
 - 数字 bullet 视为证据，不进入 brief；叙述性动作 bullet 最多两条。
 - 生成端可用 `<!-- dshv-brief: … -->` 覆盖整段简报。
 - 自动播放与手动重播共用 `speechForReply(raw, { mode })`；手动重播需要把 raw Markdown 一并送到 `/speak`。
