@@ -103,7 +103,8 @@ DSH 可能把视觉 block 和它的说明拆成两个块。规则：
 
 ## 6. 流式与重播一致性
 
-- 自动朗读：`SpeechStreamShaper` 负责识别图片、表格、图表、链接、说明标签的边界，避免 token 被拆开时把 `![`、`图片说明`、URL 尾部读出来；`SentenceSegmenter` 负责断句；`speechForReply` 再走一次 `cleanForSpeech`。
+- 自动朗读：`SpeechStreamShaper` 负责识别图片、表格、图表、代码围栏、链接、说明标签的边界，避免 token 被拆开时把 `![`、`图片说明`、URL 尾部或 `mermaid` 源码读出来；`SentenceSegmenter` 负责断句；`speechForReply` 再走一次 `cleanForSpeech`。
+- 代码围栏必须在 shaper 层就丢弃，不能留给后面的 segmenter：shaper 会先做 `stripInline`，把开围栏的 ``` 当成 inline code 剥掉，段切器就看不到围栏了。
 - 手动重播：`messageText` → `buildSpeechPlan` → `renderSpeechPlan`。
 - 两条链路必须对同一份 fixture 输出相同的可朗读文本（忽略空白）。
 

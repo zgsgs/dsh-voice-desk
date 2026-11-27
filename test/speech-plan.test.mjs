@@ -69,29 +69,34 @@ console.log('  ok  plan attaches explanations to every visual')
 
 // First playback path: one-character deltas are the worst case for a
 // line-oriented state machine, because “图片说明：” arrives as 5 separate tokens.
-const spoken = []
-const queue = { enqueue(_sessionId, text) { spoken.push(text) } }
-async function* chars(text) {
-  for (let index = 0; index < text.length; index += 1) {
-    yield { type: 'text-delta', index: 0, text: text[index] }
+// Multi-character deltas are the other failure mode: the shaper used to strip
+// the backticks from ```mermaid before the segmenter could drop the fence.
+const chunkSizes = [1, 2, 3, 4, 8, 16]
+for (const size of chunkSizes) {
+  const spoken = []
+  const queue = { enqueue(_sessionId, text) { spoken.push(text) } }
+  async function* chunks(text) {
+    for (let index = 0; index < text.length; index += size) {
+      yield { type: 'text-delta', index: 0, text: text.slice(index, index + size) }
+    }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
   }
-  yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-  yield { type: 'finish', reason: { kind: 'stop' } }
+  for await (const _ of tapStream('speech-plan-' + size, chunks(exact), queue, { clean: true, english: 'read' })) {
+    // drain
+  }
+  const first = spoken.join('')
+  for (const text of forbidden) {
+    if (first.includes(text)) throw new Error('first playback leaked at ' + size + ': ' + text + '\n' + first)
+  }
+  for (const text of required) {
+    if (!first.includes(text)) throw new Error('first playback missed at ' + size + ': ' + text + '\n' + first)
+  }
+  if (normalise(first) !== normalise(replay)) {
+    throw new Error('first playback and replay differ at ' + size + ':\nfirst=' + first + '\nreplay=' + replay)
+  }
 }
-for await (const _ of tapStream('speech-plan-1', chars(exact), queue, { clean: true, english: 'read' })) {
-  // drain
-}
-const first = spoken.join('')
-for (const text of forbidden) {
-  if (first.includes(text)) throw new Error('first playback leaked: ' + text + '\n' + first)
-}
-for (const text of required) {
-  if (!first.includes(text)) throw new Error('first playback missed: ' + text + '\n' + first)
-}
-if (normalise(first) !== normalise(replay)) {
-  throw new Error('first playback and replay differ:\nfirst=' + first + '\nreplay=' + replay)
-}
-console.log('  ok  one-character stream speaks explanations only')
+console.log('  ok  stream speaks explanations only at chunk sizes ' + chunkSizes.join(','))
 
 // Real DSH blocks: 20 samples taken from session.v4.jsonl, mostly tables and
 // two visual fence cases. They pin the contract against actual payloads.

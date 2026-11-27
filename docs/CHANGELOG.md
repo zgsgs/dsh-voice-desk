@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.35.1] — 2026-11-28
+
+### Fixed
+
+- 首播仍把 Mermaid 围栏源码读出来：`SpeechStreamShaper.shape()` 先把开围栏的 ``` 当作 inline code 剥掉，后面的 `MarkdownStreamFilter` 看不到围栏，`mermaid`、`flowchart LR`、`A[开始] --> B[解析]` 进入 TTS。现在围栏状态前移到 shaper，开/闭围栏与围栏体直接丢弃；部分 ``` 会被 hold，不会再被 `stripInline` 吃掉。
+- 新增 `1/2/3/4/8/16` 字符 delta 的自动朗读回归；此前只覆盖单字符，恰好绕过该问题。
+- `npm run build && npm test && node verify-client.mjs` 全绿：host 用例全过，vitest 100 例全过。
+
 ## [0.8.2-desk.35] — 2026-11-27
 
 ### Changed

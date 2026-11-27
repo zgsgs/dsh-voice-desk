@@ -655,6 +655,7 @@ export function cleanForSpeech(raw: string): string {
 export class SpeechStreamShaper {
   private buffer = ''
   private inTable = false
+  private inFence = false
   private afterTable = false
   private captionBeforeTable = false
   private lastLineWasImageCaption = false
@@ -692,6 +693,11 @@ export class SpeechStreamShaper {
   /** Is this partial line inside an unfinished image/table/comment? */
   private hold(line: string): boolean {
     if (this.inTable) return true
+    if (this.inFence) return true
+    // Hold a partial opening fence; stripInline would otherwise turn ``` into
+    // an empty line and leak the code body to the sentence segmenter.
+    if (/^\s*(?:`{1,3}|~{1,3})\s*$/u.test(line)) return true
+    if (/^\s*(?:`{3,}|~{3,})/u.test(line)) return true
     if (/^\s*\|/u.test(line)) return true
     // A single-character token boundary can split “!” from “[” and leak the
     // raw image markup before IMAGE_ONLY_LINE is recognisable.
@@ -731,6 +737,17 @@ export class SpeechStreamShaper {
   }
 
   private shape(line: string): string {
+    // Fenced code and mermaid/vega source are never speech. The segmenter
+    // also drops fences, but it runs after this shaper, which removes
+    // backticks as inline markers; keep the fence state here.
+    if (this.inFence) {
+      if (/^\s*(?:`{3,}|~{3,})\s*$/u.test(line)) this.inFence = false
+      return ''
+    }
+    if (/^\s*(?:`{3,}|~{3,})/u.test(line)) {
+      this.inFence = true
+      return ''
+    }
     // A label with no explanation is only markup; never speak it.
     if (CAPTION_LABEL_ONLY.test(line.trim())) return ''
     if (
