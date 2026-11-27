@@ -4,6 +4,31 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.36] — 2026-11-28
+
+### Added
+
+- 新增 `speech.mode: brief | read`，默认 `brief`；旧配置缺省时回退 `read`，不破坏已有 profile。
+- `brief` 模式把整轮回复收成一条语音简报：结论 + 表格排名 + 图注 + 下一步，完整证据留在屏幕；`read` 保留原有逐句朗读。
+- `tableRankingSpeech`：只对明确数值表做确定性排名。延迟/耗时/成本/错误/失败/内存/占用按越低越好；得分/准确/通过/成功/销量/营收/满意度按越高越好。
+- `buildVoiceBrief`：支持生成端 `<!-- dshv-brief: ... -->` 覆盖；220 字上限；短回复直接保留；数字 bullet 视为证据不读，叙述性动作 bullet 最多两条。
+- 设置页新增“回复内容：语音简报 / 朗读原文”，默认语音简报。
+- 手动重播 `/speak` 增加 `raw` 字段，与自动播放共用 brief 入口。
+
+### Fixed
+
+- 统计表回复在 `cleanForSpeech` 为空或 ≤80 字时提前返回、排名丢失。
+- 纯表格回复 brief 为空。
+- 长回复数字 bullet 泄漏进 brief。
+- “延迟/成本/错误率”等越低越好的指标，前三名按数值降序导致 `29、30、31` 反向排名。
+- 图片 caption 与含“显示”的正文句未被判重，brief 重复朗读。
+
+### Tests
+
+- 新增 `test/voice-brief.test.mjs`：短回复、空输入、显式覆盖、统计表排名、纯表格、越高越好指标、数字 bullet、叙述 bullet、caption 去重、read/brief 分派、220 字上限。
+- 新增 `test/voice-brief-host.test.mjs`：整轮只入队一条简报；`/speak` 带 raw 时手动重播恢复排名。
+- `npm run build && npm test && node verify-client.mjs` 全绿：host 用例全过，vitest 101 例全过；设置页 mock 截图核对无遮挡。
+
 ## [0.8.2-desk.35.2] — 2026-11-28
 
 ### Changed

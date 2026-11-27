@@ -874,6 +874,16 @@ describe('VoiceSettings', () => {
     })
   })
 
+  it('switches between voice brief and full reading, default brief', () => {
+    render(<VoiceSettings />)
+    expect(speechSettings().mode).toBe('brief')
+    fireEvent.click(screen.getByText('朗读原文'))
+    expect(speechSettings().mode).toBe('read')
+    expect(JSON.parse(localStorage.getItem('dsh-voice:speech') ?? '{}')).toMatchObject({ mode: 'read' })
+    fireEvent.click(screen.getByText('语音简报'))
+    expect(speechSettings().mode).toBe('brief')
+  })
+
   it('changes the read-along color and opacity from the settings tab', () => {
     render(<VoiceSettings />)
     fireEvent.change(screen.getByLabelText('朗读高亮颜色'), { target: { value: '#4d6bfe' } })

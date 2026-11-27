@@ -31,7 +31,7 @@ const { createOfflineRecognizer } = sherpa_onnx as unknown as {
 import { SentenceSegmenter, splitSentences } from './segmenter.ts'
 import { TtsQueue, type VoiceFrame } from './tts-queue.ts'
 import { visualCaption } from './message-text.ts'
-import { speechForReply, SpeechStreamShaper, type SpeechOptions } from './speech.ts'
+import { buildVoiceBrief, speechForReply, SpeechStreamShaper, type SpeechOptions } from './speech.ts'
 
 /**
  * dsh-voice host half: llm/stream tap -> sentence segmentation -> TTS queue
@@ -142,6 +142,10 @@ export const Config: z<Config> = z.object({
     .object({
       clean: z.boolean().default(true),
       english: z.union([z.const('read'), z.const('skip')]).default('read'),
+      // brief: speak a short human summary; read: read the cleaned reply.
+      // The product default is brief; the schema fallback stays read for
+      // compatibility with older profiles.
+      mode: z.union([z.const('brief'), z.const('read')]).default('brief'),
     })
     .default({}),
 })
@@ -170,6 +174,7 @@ export function apply(ctx: Context, config: Config): void {
   const speech: Required<SpeechOptions> = config.speech ?? {
     clean: true,
     english: 'read',
+    mode: 'read',
   }
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {
@@ -257,10 +262,12 @@ export function apply(ctx: Context, config: Config): void {
         req.on('end', () => {
           let sessionId = ''
           let text = ''
+          let raw = ''
           try {
-            const parsed = JSON.parse(body || '{}') as { sessionId?: unknown; text?: unknown }
+            const parsed = JSON.parse(body || '{}') as { sessionId?: unknown; text?: unknown; raw?: unknown }
             if (typeof parsed.sessionId === 'string') sessionId = parsed.sessionId
             if (typeof parsed.text === 'string') text = parsed.text
+            if (typeof parsed.raw === 'string') raw = parsed.raw
           } catch {
             // malformed body: answer 400 below
           }
@@ -270,7 +277,7 @@ export function apply(ctx: Context, config: Config): void {
             res.end(JSON.stringify({ error: 'sessionId and text are required' }))
             return
           }
-          const speechText = speechForReply(text.slice(0, 20_000), speech)
+          const speechText = speechForReply((raw || text).slice(0, 20_000), speech)
           if (speechText) {
             const { sentences, tail } = splitSentences(speechText)
             for (const piece of [...sentences, tail]) {
@@ -342,6 +349,9 @@ export function apply(ctx: Context, config: Config): void {
             if (patch.english === 'skip' || patch.english === 'read') {
               speech.english = patch.english
             }
+            if (patch.mode === 'brief' || patch.mode === 'read') {
+              speech.mode = patch.mode
+            }
             config.voice = voice
             config.voiceEn = voiceEn
             config.rate = rate
@@ -359,6 +369,7 @@ export function apply(ctx: Context, config: Config): void {
                 volume,
                 autoRead: (config.reply?.mode ?? 'auto') === 'auto',
                 english: speech.english,
+                mode: speech.mode ?? 'brief',
               },
             }))
           } catch {
@@ -748,10 +759,13 @@ export async function* tapStream(
   queue: TtsQueue,
   speech: SpeechOptions,
 ): AsyncIterable<StreamChunk> {
-  // Always stream the cleaned full reply sentence by sentence. There is no
-  // summary branch: summary generation/reading belongs to a separate plugin.
+  // Two reply modes share one tap:
+  // - brief: hold the full reply, then speak one short human summary;
+  // - read: stream the cleaned reply sentence by sentence.
+  const briefMode = (speech.mode ?? 'read') === 'brief'
   const segmenter = new SentenceSegmenter()
   const shaper = new SpeechStreamShaper()
+  let briefSource = ''
   let completed = false
   let finishReason: unknown = null
   // Deltas still go through the speech cleaner: reading raw text aloud would
@@ -769,12 +783,21 @@ export async function* tapStream(
   try {
     for await (const chunk of inner) {
       if (chunk.type === 'text-delta' && chunk.text) {
-        for (const s of segmenter.feed(shaper.feed(chunk.text))) speakPiece(s)
+        if (briefMode) {
+          briefSource += chunk.text
+        } else {
+          for (const s of segmenter.feed(shaper.feed(chunk.text))) speakPiece(s)
+        }
       }
       if (chunk.type === 'block-end') {
         const blockType = (chunk.block as { type?: string; kind?: string }).type
           ?? (chunk.block as { kind?: string }).kind
-        if (blockType === 'text') {
+        if (briefMode) {
+          // Keep the authored caption in the brief source; the screen still
+          // renders the visual block itself.
+          const caption = visualCaption(chunk.block)
+          if (caption) briefSource += `\n${caption}\n`
+        } else if (blockType === 'text') {
           flushText()
         } else {
           // A visual block is never read itself; its authored caption is the
@@ -803,6 +826,13 @@ export async function* tapStream(
       finishReason !== null &&
       typeof finishReason === 'object' &&
       (finishReason as { kind?: unknown }).kind === 'aborted'
-    if (completed && !aborted) flushText()
+    if (completed && !aborted) {
+      if (briefMode) {
+        const brief = buildVoiceBrief(briefSource).trim()
+        if (brief) queue.enqueue(sessionId, brief)
+      } else {
+        flushText()
+      }
+    }
   }
 }

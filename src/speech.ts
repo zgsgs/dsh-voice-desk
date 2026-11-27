@@ -14,10 +14,13 @@ export interface SpeechOptions {
   /** English handling: `read` (default) speaks English — the queue routes it
    *  to the English voice; `skip` drops English sentences (Chinese-only). */
   english?: 'read' | 'skip'
+  /** `read` reads the reply; `brief` speaks a short human summary. */
+  mode?: 'read' | 'brief'
 }
 
 const DEFAULTS = {
   english: 'read' as const,
+  mode: 'read' as const,
 }
 
 const EMOJI_WORDS: Array<[RegExp, string]> = [
@@ -345,6 +348,11 @@ function isDuplicateSpeech(a: string, b: string): boolean {
   const right = normalizeSpeech(b)
   if (!left || !right) return false
   if (left === right) return true
+  // A caption is often the same sentence with a visual verb inserted: “趋势图显示
+  // 下半年回升” vs “趋势图：下半年回升”. Treat that as one spoken thought.
+  const leftCore = left.replace(/显示|展示|表明|说明|可见|可以看出/gu, '')
+  const rightCore = right.replace(/显示|展示|表明|说明|可见|可以看出/gu, '')
+  if (leftCore && rightCore && (leftCore.includes(rightCore) || rightCore.includes(leftCore))) return true
   const aGrams = bigrams(left)
   const bGrams = bigrams(right)
   if (aGrams.size === 0 || bGrams.size === 0) return false
@@ -1125,9 +1133,171 @@ export function dropEnglishSentences(text: string): string {
     .join('\n')
 }
 
+/** Split a text block into Chinese/English sentence-ish pieces. */
+function spokenSentences(value: string): string[] {
+  return (value.match(/[^。！？!?.\n]+[。！？!?.]?/gu) ?? [])
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+function firstBriefSentences(value: string, maxSentences = 2, maxChars = 90): string {
+  const sentences = spokenSentences(value)
+  const picked: string[] = []
+  let size = 0
+  for (const sentence of sentences) {
+    if (picked.length >= maxSentences) break
+    if (picked.length > 0 && size + [...sentence].length > maxChars) break
+    picked.push(sentence)
+    size += [...sentence].length
+  }
+  return picked.join('')
+}
+
+function briefNumber(value: string): number | null {
+  const raw = value.replace(/,/gu, '')
+  const match = /[-+]?\d+(?:\.\d+)?/u.exec(raw)
+  if (!match) return null
+  const n = Number(match[0])
+  return Number.isFinite(n) ? n : null
+}
+
+function tableCells(line: string): string[] {
+  const inner = line.trim().replace(/^\|/u, '').replace(/\|$/u, '')
+  return inner.split(/(?<!\\)\|/gu).map((cell) => cell.trim())
+}
+
+interface RankedRow { label: string; raw: string; n: number }
+
+/**
+ * A GFM table is evidence, but its ranking is information. Only brief mode
+ * uses this; read mode still never reads table rows. We rank the numeric
+ * column with the most values and phrase it the way a person would report it.
+ */
+export function tableRankingSpeech(raw: string): string {
+  const lines = String(raw ?? '').split('\n')
+  const groups: string[][] = []
+  let current: string[] = []
+  for (const line of lines) {
+    if (TABLE_ROW.test(line)) {
+      current.push(line)
+    } else if (current.length > 0) {
+      groups.push(current)
+      current = []
+    }
+  }
+  if (current.length > 0) groups.push(current)
+
+  for (const group of groups) {
+    if (group.length < 3) continue
+    const header = tableCells(group[0])
+    if (!header.some((cell) => TABLE_SEP_CELL.test(cell) || /^:?-{2,}/u.test(cell))) {
+      // second line must be the separator
+    }
+    const separator = group[1]
+    if (!tableCells(separator).every((cell) => TABLE_SEP_CELL.test(cell))) continue
+    const rows = group.slice(2).map((line) => tableCells(line)).filter((cells) => cells.length > 1)
+    if (rows.length < 2) continue
+
+    let bestCol = -1
+    let bestHits = 0
+    for (let c = 1; c < header.length; c += 1) {
+      const hits = rows.filter((cells) => briefNumber(cells[c] ?? '') !== null).length
+      if (hits > bestHits) { bestHits = hits; bestCol = c }
+    }
+    if (bestCol < 0 || bestHits < 2) continue
+
+    const ranked: RankedRow[] = rows
+      .map((cells) => ({
+        label: stripInline(cells[0] ?? '') || '第一项',
+        raw: stripInline(cells[bestCol] ?? ''),
+        n: briefNumber(cells[bestCol] ?? '') as number,
+      }))
+      .filter((row) => Number.isFinite(row.n))
+      .sort((a, b) => b.n - a.n)
+    if (ranked.length < 2) continue
+
+    const metric = stripInline(header[bestCol] ?? '') || '数值'
+    const high = ranked[0]
+    const low = ranked[ranked.length - 1]
+    const order = ranked.slice(0, 3).map((row) => `${row.label}${row.raw ? `（${row.raw}）` : ''}`).join('、')
+    const lowerBetter = /延迟|耗时|时间|成本|错误|失败|内存|占用/u.test(metric)
+    const higherBetter = /得分|评分|分数|准确|正确|通过|成功|销量|营收|收益|满意度|覆盖|命中/u.test(metric)
+    if (lowerBetter) {
+      const bestOrder = ranked.slice().reverse().slice(0, 3).map((row) => `${row.label}${row.raw ? `（${row.raw}）` : ''}`).join('、')
+      return `按${metric}，最好的是${low.label}（${low.raw}），最高的是${high.label}（${high.raw}）；前三名是${bestOrder}。`
+    }
+    if (higherBetter) {
+      return `按${metric}，最好的是${high.label}（${high.raw}），最低的是${low.label}（${low.raw}）；前三名是${order}。`
+    }
+    return `按${metric}从高到低：${order}；最高的是${high.label}（${high.raw}），最低的是${low.label}（${low.raw}）。`
+  }
+  return ''
+}
+
+/**
+ * The voice-brief path: the screen may keep the whole reply, but the ear gets
+ * only the conclusion, the ranking/visual explanations and the next action.
+ * Generation can override this with `<!-- dshv-brief: ... -->`.
+ */
+export function buildVoiceBrief(raw: string): string {
+  const source = String(raw ?? '').trim()
+  if (!source) return ''
+  const explicit = /<!--\s*dshv[-_]brief\s*:\s*([\s\S]*?)-->/iu.exec(source)
+  if (explicit?.[1]?.trim()) return cleanForSpeech(explicit[1])
+
+  const ranking = tableRankingSpeech(source)
+  const clean = cleanForSpeech(source)
+  if (!clean && !ranking) return ''
+  // A one-line answer is already a brief; don't summarize it into a fragment.
+  if (clean && !ranking && [...clean].length <= 80 &&
+      !/^\s*[-*+]\s+/mu.test(source) && !/^\s*\|/mu.test(source)) return clean
+
+  const plan = planFromMarkdown(source)
+  const firstText = plan.find((segment) => segment.kind === 'text') as unknown as
+    { text?: string } | undefined
+  const headline = firstBriefSentences(firstText?.text ?? '', 1, 80)
+  const captions = plan
+    .filter((segment) => segment.kind === 'visual' && segment.visualKind !== 'table')
+    .map((segment) => (segment as unknown as { speechText: string }).speechText)
+    .filter(Boolean)
+  const narrativeBullets = (source.match(/^\s*[-*+]\s+(?!\[[ xX]\])(.+)$/gmu) ?? [])
+    .map((line) => stripInline(line.replace(/^\s*[-*+]\s+/u, '')).trim())
+    .filter((line) =>
+      line &&
+      !/[0-9]/u.test(line) && // numbers are evidence; keep them on screen
+      !/^\s*(?:图片|表格|图表|流程图|示意图|图|表)\s*(?:说明|注释|注|标题)?\s*[：:]/u.test(line) &&
+      /^(?:先|再|然后|打开|修改|运行|配置|检查|确认|点击|设置|部署|上线|备份|回滚|观察|记录|补充|删除|新建|重启)/u.test(line),
+    )
+  const next = spokenSentences(clean).find((sentence) =>
+    /^(?:建议|下一步|接下来|需要|如果|你可以|请|注意|风险|结论是|因此)/u.test(sentence),
+  ) ?? ''
+
+  const parts: string[] = []
+  const push = (value: string, skipDuplicate = true): void => {
+    const text = value.trim()
+    if (!text) return
+    if (skipDuplicate && parts.some((part) => isDuplicateSpeech(part, text))) return
+    parts.push(text)
+  }
+  push(headline)
+  if (ranking) push(ranking)
+  else captions.slice(0, 2).forEach((caption) => push(caption))
+  if (narrativeBullets.length > 0) narrativeBullets.slice(0, 2).forEach((line) => push(line))
+  if (next) push(next)
+
+  const brief = parts.join(' ').replace(/\s+/gu, ' ').trim()
+  if ([...brief].length <= 220) return brief || ranking || clean
+  const hard = [...brief].slice(0, 220).join('')
+  const cut = Math.max(...['。', '！', '？', '；', '，', ',', ';'].map((mark) => hard.lastIndexOf(mark)))
+  return cut >= 80 ? hard.slice(0, cut + 1) : hard
+}
+
 /** What to synthesize for a completed turn: the cleaned full reply. */
 export function speechForReply(raw: string, options: SpeechOptions = {}): string {
   const clean = options.clean ?? true
+  if (clean && (options.mode ?? DEFAULTS.mode) === 'brief') {
+    return buildVoiceBrief(raw)
+  }
   let cleaned = clean ? cleanForSpeech(raw) : String(raw ?? '').trim()
   if (!cleaned) return ''
   // `clean: false` means raw passthrough: no shaping, no language filtering.

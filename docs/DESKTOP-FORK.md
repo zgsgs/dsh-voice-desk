@@ -39,6 +39,7 @@
 | 42 | `src/speech.ts` | 图片/表格说明允许放在内容后一行；图片后置说明优先于通用 alt，表格后置说明只读冒号后内容；相邻图片/表格说明不误配 | 说明只能写在前面、带前缀朗读、被相邻块抢走 |
 | 43 | `src/speech.ts` / `src/message-text.ts` / `src/index.ts` | 独立说明块去掉“图片说明/表格说明”标签；视觉块已有 title/caption 时抑制重复后置说明；`visualCaption` 先取 title 再取 alt | DSH 会把视觉块和说明拆成两个 block，标签被读出、有效 title 被通用 alt 盖住 |
 | 44 | `src/speech.ts` / `src/message-text.ts` | 朗读主路径改为 `SpeechPlan`：Markdown/原生视觉块先解析成“文本段 + 视觉段”，视觉段只带 `speechText`；图片/图表/流程图/表格按固定优先级取解释，表格行、URL、Mermaid 源码不读；新增 [SPEECH-CONTRACT.md](./SPEECH-CONTRACT.md) 与 20 条真实 block fixtures | 中文标签正则越补越多、仍会被 token 边界绕过；需要结构而不是字符串补丁 |
+| 46 | `src/speech.ts` / `src/index.ts` / `src/client.tsx` | 新增 `speech.mode: brief \| read`，默认 `brief`：整轮结束只入队一条语音简报（结论/表格排名/图注/下一步），`read` 保留逐句朗读；`tableRankingSpeech` 只对明确数值表排序；设置页可切换；`/speak` 带 `raw` 复用 brief | 盲听要听懂结论，不要听一大坨证据；统计类要讲最高/最低/最好/排序 |
 | 45 | `src/speech.ts` | 代码围栏状态前移到 `SpeechStreamShaper`：开/闭 ``` 与围栏体直接丢弃，部分 ``` 会被 hold；修复首播把 Mermaid 源码读出来 | shaper 先 `stripInline` 剥掉反引号，后置段切器认不出围栏；单字符测试恰好绕过 |
 | 39 | `src/client.tsx` / `src/index.ts` / `src/tts-queue.ts` | 设置页补齐音色、语速、音量、自动朗读、英文跳过；`POST /settings` 即时改运行时；本地保存设置并在重连时回推 | 朗读参数只能改 profile 文件，普通用户无法调 |
 | 38 | `src/tts-queue.ts` / `src/index.ts` | SSE 连接预热中文 TTS；按“语言 + 文本”缓存 MP3（32 条 / 12MB LRU），重复句与重播不重复合成 | 首句要等握手；重复句反复请求 TTS |
@@ -79,6 +80,8 @@
     speech:
       clean: true
       english: read
+      # brief: 只讲结论/排名/下一步；read: 朗读清洗后的原文
+      mode: brief
 ```
 
 ## 安装到本机 profile
@@ -95,6 +98,14 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 ```sh
 node scripts/link-builtin-model.mjs
 ```
+
+## 0.8.2-desk.36
+
+- 新增 `speech.mode: brief | read`，默认 `brief`；设置页“回复内容”可切换。
+- `brief` 整轮结束只入队一条语音简报：结论、表格排名、图注、下一步；数字证据留在屏幕。
+- `tableRankingSpeech` 只对明确数值表做确定性排名，延迟/成本/错误率按越低越好，得分/销量按越高越好。
+- `buildVoiceBrief` 支持 `<!-- dshv-brief: ... -->` 覆盖，220 字上限；手动重播 `/speak` 带 `raw`，与自动播放共用 brief。
+- `test/voice-brief.test.mjs`：11 组 brief 回归；`npm test` 全绿。
 
 ## 0.8.2-desk.35.2
 

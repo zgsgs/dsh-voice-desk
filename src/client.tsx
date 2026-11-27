@@ -11,7 +11,7 @@ import {
   subscribeHighlight,
   type HighlightSettings,
 } from './highlight-settings.ts'
-import { assistantText } from './message-text.ts'
+import { assistantRawText, assistantText } from './message-text.ts'
 import {
   createAsrEngine,
   type AsrConfig,
@@ -59,7 +59,7 @@ interface HostConfig {
   }
   /** auto: every reply is spoken; manual: only the per-message play icon. */
   reply?: { mode: 'auto' | 'manual' }
-  speech?: { english?: 'read' | 'skip' }
+  speech?: { english?: 'read' | 'skip'; mode?: 'brief' | 'read' }
   voice?: string
   voiceEn?: string
   rate?: number
@@ -81,6 +81,8 @@ export interface SpeechSettings {
   volume: number
   autoRead: boolean
   english: 'read' | 'skip'
+  /** brief: short human summary; read: cleaned full reply. */
+  mode: 'brief' | 'read'
 }
 export const DEFAULT_SPEECH: SpeechSettings = {
   voice: 'zh-CN-XiaoxiaoNeural',
@@ -89,6 +91,7 @@ export const DEFAULT_SPEECH: SpeechSettings = {
   volume: 100,
   autoRead: true,
   english: 'read',
+  mode: 'brief',
 }
 const SPEECH_KEY = 'dsh-voice:speech'
 let speechOverride: SpeechSettings | null = null
@@ -109,6 +112,7 @@ function clampSpeech(
       : base.volume,
     autoRead: typeof patch.autoRead === 'boolean' ? patch.autoRead : base.autoRead,
     english: patch.english === 'skip' || patch.english === 'read' ? patch.english : base.english,
+    mode: patch.mode === 'read' || patch.mode === 'brief' ? patch.mode : base.mode,
   }
 }
 
@@ -161,6 +165,7 @@ export function speechFromHost(c: HostConfig): SpeechSettings {
     volume: c.volume,
     autoRead: c.reply?.mode !== 'manual',
     english: c.speech?.english,
+    mode: c.speech?.mode,
   })
 }
 
@@ -348,8 +353,8 @@ export function apply(ctx: any): void {
     activeReply !== null && activeReply.sessionId === sessionId && activeReply.messageId === messageId
 
   /** All text blocks of a session's assistant messages, newest last. */
-  const messageTexts = (sessionId: string): { messageId: string; text: string }[] => {
-    const out: { messageId: string; text: string }[] = []
+  const messageTexts = (sessionId: string): { messageId: string; text: string; raw: string }[] => {
+    const out: { messageId: string; text: string; raw: string }[] = []
     try {
       const binding = ctx.sessions.binding(sessionId)
       if (!binding) return out
@@ -361,7 +366,8 @@ export function apply(ctx: any): void {
         if (typeof messageId !== 'string') continue
         const blocks: any[] = Array.isArray(data.blocks) ? data.blocks : []
         const text = assistantText(blocks)
-        if (text.trim()) out.push({ messageId, text })
+        const raw = assistantRawText(blocks)
+        if (text.trim() || raw.trim()) out.push({ messageId, text, raw })
       }
     } catch {
       // Snapshot shape changed: leave the action row inert instead of crashing.
@@ -369,8 +375,10 @@ export function apply(ctx: any): void {
     return out
   }
 
-  const messageText = (sessionId: string, messageId: string): string =>
-    messageTexts(sessionId).find((m) => m.messageId === messageId)?.text ?? ''
+  const messageText = (sessionId: string, messageId: string): { text: string; raw: string } => {
+    const found = messageTexts(sessionId).find((m) => m.messageId === messageId)
+    return { text: found?.text ?? '', raw: found?.raw ?? '' }
+  }
 
 
   /** Which message a spoken sentence belongs to (newest match wins). */
@@ -412,7 +420,7 @@ export function apply(ctx: any): void {
     }
     // Starting another message stops whatever is being read right now.
     if (playingRefGlobal) engine.skip()
-    const text = messageText(sessionId, messageId)
+    const { text, raw } = messageText(sessionId, messageId)
     if (text === '') return
     __clearFrameClaims()
     pinnedReply = { sessionId, messageId }
@@ -425,7 +433,7 @@ export function apply(ctx: any): void {
     void fetch(apiUrl('/speak'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionId, text }),
+      body: JSON.stringify({ sessionId, text, raw }),
     }).catch(() => setActiveReply(null))
   }
 
@@ -953,6 +961,15 @@ export function VoiceSettings(): React.ReactElement {
             />
             <span className="dshv-speech-value">{speech.volume}%</span>
           </label>
+          <div className="dshv-speech-row dshv-speech-toggles">
+            <span>回复内容</span>
+            <div className="dshv-opts">
+              <button type="button" className="dshv-opt" data-active={speech.mode === 'brief' ? 'true' : undefined}
+                onClick={() => updateSpeech({ mode: 'brief' })}>语音简报</button>
+              <button type="button" className="dshv-opt" data-active={speech.mode === 'read' ? 'true' : undefined}
+                onClick={() => updateSpeech({ mode: 'read' })}>朗读原文</button>
+            </div>
+          </div>
           <div className="dshv-speech-row dshv-speech-toggles">
             <span>新回复</span>
             <div className="dshv-opts">
