@@ -194,6 +194,36 @@ function assert(cond, label, extra) {
   assert(shaped.includes('后面'), 'text after table kept', shaped)
 }
 
+// 16. an image explanation may follow the image
+{
+  const after = cleanForSpeech('![图片](chart.png)\n图片说明：下半年回升。\n后面。')
+  assert(after.includes('下半年回升') && !after.includes('图片说明'), 'post-image caption read without prefix', after)
+  assert(!after.includes('chart.png'), 'post-image image markup skipped', after)
+  assert(after.includes('后面'), 'text after image kept', after)
+}
+
+// 16b. image title wins over a following caption; table caption after is read
+{
+  const title = cleanForSpeech('![趋势](chart.png "销量趋势：下半年回升")\n图片说明：不该重复。')
+  assert(title.includes('销量趋势：下半年回升'), 'image title kept', title)
+  assert(!title.includes('不该重复'), 'post-image duplicate caption suppressed', title)
+
+  const table = cleanForSpeech('| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n表格说明：2021 到 2023 年销量上涨。\n')
+  assert(table === '2021 到 2023 年销量上涨。', 'post-table caption read', table)
+}
+
+// 17. stream shaping and replay agree when explanations follow the visuals
+{
+  const raw = '![图片](chart.png)\n图片说明：下半年回升。\n| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n表格说明：2021 到 2023 年销量上涨。\n'
+  const shaper = new SpeechStreamShaper()
+  let streamed = ''
+  for (let i = 0; i < raw.length; i += 2) streamed += shaper.feed(raw.slice(i, i + 2))
+  streamed += shaper.flush()
+  const replay = cleanForSpeech(raw)
+  const normalise = (value) => value.replace(/\s/g, '')
+  assert(normalise(streamed) === normalise(replay), 'stream/replay after captions match', `${streamed} || ${replay}`)
+}
+
 if (failures > 0) {
   console.error(`\n${failures} speech test(s) failed`)
   process.exit(1)

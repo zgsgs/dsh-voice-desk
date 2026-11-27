@@ -45,6 +45,8 @@ const VISUAL_FENCE_LANGS = new Set([
   'mermaid', 'chart', 'charts', 'graph', 'flow', 'flowchart', 'plantuml',
   'vega', 'vega-lite', 'echarts', 'diagram', 'svg',
 ])
+/** A line that is only one image: its description may follow on the next line. */
+const IMAGE_ONLY_LINE = /^\s*(?:!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>)\s*$/iu
 /**
  * Noise that must never be spoken: links (with or without a scheme), e-mail
  * addresses and local file paths. Reading them character by character is both
@@ -99,10 +101,26 @@ export function imageCaption(alt: string, destination: string): string {
 
 /** A visible caption line directly before/after a visual block. */
 const CAPTION_LINE = /^(?:表格|图表|流程图|示意图|图片|照片|图|表)\s*(?:说明|注释|注|标题)?\s*[：:]\s*(.+)$/u
+/** A visible caption specifically for an image (not a table/chart). */
+const IMAGE_CAPTION_LINE = /^(?:图片|照片|图注|图)\s*(?:说明|注释|注|标题)?\s*[：:]\s*(.+)$/u
+/** A visible caption specifically for a table (not a chart/image). */
+const TABLE_CAPTION_LINE = /^(?:表格|表)\s*(?:说明|注释|注|标题)?\s*[：:]\s*(.+)$/u
 
 function captionLine(value: string | undefined): string | null {
   if (!value) return null
   const match = CAPTION_LINE.exec(value.trim())
+  return match?.[1]?.trim() || null
+}
+
+function imageCaptionLine(value: string | undefined): string | null {
+  if (!value) return null
+  const match = IMAGE_CAPTION_LINE.exec(value.trim())
+  return match?.[1]?.trim() || null
+}
+
+function tableCaptionLine(value: string | undefined): string | null {
+  if (!value) return null
+  const match = TABLE_CAPTION_LINE.exec(value.trim())
   return match?.[1]?.trim() || null
 }
 
@@ -229,10 +247,14 @@ export function cleanForSpeech(raw: string): string {
   }
 
   /** First non-empty line after a block, if it is a visible caption. */
-  const nextCaption = (from: number): { text: string; index: number } | null => {
+  const nextCaption = (from: number, kind: 'any' | 'image' | 'table' = 'any'): { text: string; index: number } | null => {
     for (let i = from; i < lines.length; i++) {
       if (!lines[i].trim()) continue
-      const found = captionLine(lines[i])
+      const found = kind === 'image'
+        ? imageCaptionLine(lines[i])
+        : kind === 'table'
+          ? tableCaptionLine(lines[i])
+          : captionLine(lines[i])
       return found === null ? null : { text: found, index: i }
     }
     return null
@@ -260,13 +282,18 @@ export function cleanForSpeech(raw: string): string {
         j++
       }
       if (isVisualFence(lang)) {
-        if (pendingCaption !== null) flushCaption()
-        else if (!existingCaption()) {
-          const after = nextCaption(j + 1)
+        const after = nextCaption(j + 1)
+        if (pendingCaption !== null) {
+          flushCaption()
+          if (after) j = after.index
+        } else if (!existingCaption()) {
           if (after) {
             out.push(after.text)
             j = after.index
           }
+        } else if (after) {
+          // The caption before the fence is already spoken; do not repeat it.
+          j = after.index
         }
       }
       pendingCaption = null
@@ -282,6 +309,24 @@ export function cleanForSpeech(raw: string): string {
       continue
     }
 
+    if (IMAGE_ONLY_LINE.test(line)) {
+      // An image itself is never spoken. Prefer its own title/alt, otherwise
+      // a visible “图片说明：...” line immediately after it.
+      const after = nextCaption(i + 1, 'image')
+      const inline = stripInline(line).trim()
+      if (pendingCaption !== null) {
+        flushCaption()
+        if (after) i = after.index
+      } else if (inline) {
+        out.push(inline)
+        if (after) i = after.index
+      } else if (after) {
+        out.push(after.text)
+        i = after.index
+      }
+      continue
+    }
+
     if (TABLE_ROW.test(line)) {
       const block: string[] = []
       let j = i
@@ -290,15 +335,18 @@ export function cleanForSpeech(raw: string): string {
         j++
       }
       // Tables themselves are skipped: pipe rows are unlistenable. A caption
-      // is the only table content that should be voiced.
+      // is the only table content that should be voiced, whether it was put
+      // before or after the table.
       let end = j - 1
-      if (pendingCaption !== null) flushCaption()
-      else if (!existingCaption()) {
-        const after = nextCaption(j)
-        if (after) {
-          out.push(after.text)
-          end = after.index
-        }
+      const after = nextCaption(j, 'table')
+      if (pendingCaption !== null) {
+        flushCaption()
+        if (after) end = after.index
+      } else if (existingCaption()) {
+        if (after) end = after.index
+      } else if (after) {
+        out.push(after.text)
+        end = after.index
       }
       i = end
       continue
@@ -347,7 +395,10 @@ export class SpeechStreamShaper {
   private inTable = false
   private afterTable = false
   private captionBeforeTable = false
-  private lastLineWasCaption = false
+  private lastLineWasImageCaption = false
+  private lastLineWasTableCaption = false
+  private skipNextCaption = false
+  private expectImageCaption = false
 
   feed(chunk: string): string {
     this.buffer += chunk
@@ -358,6 +409,9 @@ export class SpeechStreamShaper {
     // Plain prose can leave immediately: holding the whole line would add a
     // full sentence's latency and, on an aborted turn, lose the first sentence
     // entirely. Only hold while a visual construct may still be incomplete.
+    if (this.buffer && (this.expectImageCaption || this.afterTable || this.skipNextCaption)) {
+      return out
+    }
     if (this.buffer && !this.hold(this.buffer)) {
       out += this.shape(this.buffer)
       this.buffer = ''
@@ -367,6 +421,7 @@ export class SpeechStreamShaper {
 
   /** Is this partial line inside an unfinished image/table/comment? */
   private hold(line: string): boolean {
+    if (this.inTable) return true
     if (/^\s*\|/u.test(line)) return true
     const image = line.lastIndexOf('![')
     if (image >= 0 && !/^!\[[^\]]*\]\([^)]*\)/u.test(line.slice(image))) return true
@@ -384,12 +439,42 @@ export class SpeechStreamShaper {
   }
 
   private shape(line: string): string {
+    if (this.skipNextCaption && imageCaptionLine(line) !== null) {
+      this.skipNextCaption = false
+      this.expectImageCaption = false
+      return ''
+    }
+    if (line.trim() !== '') {
+      this.skipNextCaption = false
+    }
+
+    if (this.expectImageCaption) {
+      if (!line.trim()) return line
+      this.expectImageCaption = false
+      const imageCaption = imageCaptionLine(line)
+      if (imageCaption !== null) {
+        this.lastLineWasImageCaption = true
+        this.lastLineWasTableCaption = false
+        return imageCaption
+      }
+    }
+
+    if (IMAGE_ONLY_LINE.test(line)) {
+      const inline = stripInline(line).trim()
+      this.skipNextCaption = inline !== '' || this.lastLineWasImageCaption
+      this.expectImageCaption = inline === '' && !this.lastLineWasImageCaption
+      this.lastLineWasImageCaption = inline !== ''
+      this.lastLineWasTableCaption = false
+      return inline
+    }
+
     if (TABLE_ROW.test(line)) {
       if (!this.inTable) {
         this.inTable = true
-        this.captionBeforeTable = this.lastLineWasCaption
+        this.captionBeforeTable = this.lastLineWasTableCaption
       }
-      this.lastLineWasCaption = false
+      this.lastLineWasImageCaption = false
+      this.lastLineWasTableCaption = false
       return ''
     }
     if (this.inTable) {
@@ -400,21 +485,31 @@ export class SpeechStreamShaper {
       // A blank line does not end the table's caption window.
       if (!line.trim()) return line
       this.afterTable = false
-      if (this.captionBeforeTable && captionLine(line) !== null) {
+      const tableCaption = tableCaptionLine(line)
+      if (tableCaption !== null) {
+        const skip = this.captionBeforeTable
         this.captionBeforeTable = false
-        this.lastLineWasCaption = true
-        return ''
+        this.lastLineWasImageCaption = false
+        this.lastLineWasTableCaption = true
+        return skip ? '' : tableCaption
       }
       this.captionBeforeTable = false
     }
 
     const hidden = dshvComment(line)
     if (hidden !== null) {
-      this.lastLineWasCaption = true
+      // A hidden caption is ambiguous until the next block; let both image
+      // and table consumers treat it as their own, then clear on that block.
+      this.lastLineWasImageCaption = true
+      this.lastLineWasTableCaption = true
       return hidden
     }
-    const isCaption = captionLine(line) !== null
-    if (line.trim() !== '') this.lastLineWasCaption = isCaption
+    const isImageCaption = imageCaptionLine(line) !== null
+    const isTableCaption = tableCaptionLine(line) !== null
+    if (line.trim() !== '') {
+      this.lastLineWasImageCaption = isImageCaption
+      this.lastLineWasTableCaption = isTableCaption
+    }
     return stripInline(line)
   }
 }
