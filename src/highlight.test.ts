@@ -8,6 +8,8 @@ import {
   normalizeForMatch,
   SPEAKING_HIGHLIGHT_NAME,
   supportsHighlightApi,
+  AUTO_FOLLOW_PAUSE_MS,
+  __resetScrollIntent,
 } from './highlight.ts'
 
 describe('normalizeForMatch', () => {
@@ -68,6 +70,7 @@ describe('findSpokenRange', () => {
 describe('highlight lifecycle', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
+    __resetScrollIntent()
   })
 
   it('reports unsupported without the Custom Highlight API', () => {
@@ -123,6 +126,44 @@ describe('highlight lifecycle', () => {
       expect(scroll).toHaveBeenCalledWith({ block: 'center', inline: 'nearest', behavior: 'smooth' })
       clearSpokenHighlight()
     } finally {
+      if (rectDesc) Object.defineProperty(Range.prototype, 'getClientRects', rectDesc)
+      else delete (Range.prototype as any).getClientRects
+      if (scrollDesc) Object.defineProperty(Element.prototype, 'scrollIntoView', scrollDesc)
+      else delete (Element.prototype as any).scrollIntoView
+    }
+  })
+
+  it('does not yank the transcript back after a manual scroll', () => {
+    const rectDesc = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    const scrollDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+    const scroll = vi.fn()
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [{ left: 10, top: -500, bottom: -482, width: 120, height: 18, right: 130 }],
+    })
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scroll })
+    vi.useFakeTimers()
+    try {
+      document.body.innerHTML = '<p>这句在屏幕外。</p>'
+      vi.setSystemTime(1000)
+      expect(highlightSpokenText(document.body, '这句在屏幕外')).toBe(true)
+      expect(scroll).toHaveBeenCalled()
+      clearSpokenHighlight()
+      scroll.mockClear()
+
+      vi.setSystemTime(2000)
+      expect(highlightSpokenText(document.body, '这句在屏幕外')).toBe(true)
+      scroll.mockClear()
+      window.dispatchEvent(new Event('wheel'))
+      expect(highlightSpokenText(document.body, '这句在屏幕外')).toBe(true)
+      expect(scroll).not.toHaveBeenCalled()
+
+      vi.setSystemTime(2000 + AUTO_FOLLOW_PAUSE_MS + 1)
+      expect(highlightSpokenText(document.body, '这句在屏幕外')).toBe(true)
+      expect(scroll).toHaveBeenCalled()
+      clearSpokenHighlight()
+    } finally {
+      vi.useRealTimers()
       if (rectDesc) Object.defineProperty(Range.prototype, 'getClientRects', rectDesc)
       else delete (Range.prototype as any).getClientRects
       if (scrollDesc) Object.defineProperty(Element.prototype, 'scrollIntoView', scrollDesc)

@@ -179,6 +179,33 @@ function paintInline(range: Range): boolean {
   return spans.length > 0
 }
 
+/** How long a manual scroll suppresses auto-follow for the next sentence. */
+export const AUTO_FOLLOW_PAUSE_MS = 4000
+let lastUserScrollAt: number | null = null
+let scrollIntentListening = false
+
+function markUserScroll(): void {
+  lastUserScrollAt = Date.now()
+}
+
+function userScrolledRecently(): boolean {
+  return lastUserScrollAt !== null && Date.now() - lastUserScrollAt < AUTO_FOLLOW_PAUSE_MS
+}
+
+function listenForScrollIntent(): void {
+  if (scrollIntentListening || typeof window === 'undefined') return
+  window.addEventListener('wheel', markUserScroll, { passive: true, capture: true })
+  window.addEventListener('touchmove', markUserScroll, { passive: true, capture: true })
+  scrollIntentListening = true
+}
+
+function stopListeningForScrollIntent(): void {
+  if (!scrollIntentListening || typeof window === 'undefined') return
+  window.removeEventListener('wheel', markUserScroll, true)
+  window.removeEventListener('touchmove', markUserScroll, true)
+  scrollIntentListening = false
+}
+
 function rangeVisible(range: Range): boolean {
   if (typeof window === 'undefined' || typeof range.getClientRects !== 'function') return true
   const rects = range.getClientRects()
@@ -194,6 +221,9 @@ function rangeVisible(range: Range): boolean {
 /** Keep the spoken sentence in view; only scroll when it is fully off-screen. */
 function revealRange(range: Range): void {
   if (rangeVisible(range)) return
+  // A manual scroll means the user is reading elsewhere. Do not yank the
+  // transcript back on the next sentence; resume after a short pause.
+  if (userScrolledRecently()) return
   const start = range.startContainer
   const host = start.nodeType === 1 ? start as Element : start.parentElement
   const wrapped = host !== null && typeof host.closest === 'function'
@@ -223,18 +253,30 @@ export function highlightSpokenText(root: Node, text: string): boolean {
   if (supportsHighlightApi()) {
     const css = CSS as unknown as HighlightApi
     css.highlights!.set(HIGHLIGHT_NAME, new (css.Highlight as HighlightCtor)(range))
+    listenForScrollIntent()
     revealRange(range)
     return true
   }
   const painted = paintInline(range)
-  if (painted) revealRange(range)
+  if (painted) {
+    listenForScrollIntent()
+    revealRange(range)
+  }
   return painted
 }
 
 export function clearSpokenHighlight(): void {
   clearInlineHighlight()
+  stopListeningForScrollIntent()
+  lastUserScrollAt = null
   if (!supportsHighlightApi()) return
   ;(CSS as unknown as HighlightApi).highlights!.delete(HIGHLIGHT_NAME)
 }
 
 export const SPEAKING_HIGHLIGHT_NAME = HIGHLIGHT_NAME
+
+/** Test hook: clear the manual-scroll pause between cases. */
+export function __resetScrollIntent(): void {
+  lastUserScrollAt = null
+  stopListeningForScrollIntent()
+}
