@@ -99,6 +99,13 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.8.2-desk.36.1
+
+- 简报选句从“第一句”改为按结论/结果/限制/下一步打分；寒暄开头不再单独成为摘要。
+- 限制句（不过/但是/还没/没有/风险）强制保留；区间值不参与排名。
+- 修正 `speech.mode: brief` 被句号切断的问题。
+- `test/voice-brief.test.mjs` 扩到 15 组真实回复形态。
+
 ## 0.8.2-desk.36
 
 - 新增 `speech.mode: brief | read`，默认 `brief`；设置页“回复内容”可切换。
