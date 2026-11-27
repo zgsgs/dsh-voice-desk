@@ -96,6 +96,11 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.8.2-desk.35.2
+
+- 图片优先级：`title → 可见说明（图片说明/figcaption）→ alt`。
+- `test/speech-forms.fixtures.json` + `test/speech-forms.test.mjs`：49 种输出形态 × `1/2/4/8/16` 字符 delta，首播=重播。
+
 ## 验证
 
 ```sh

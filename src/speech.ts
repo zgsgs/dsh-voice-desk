@@ -46,7 +46,7 @@ const VISUAL_FENCE_LANGS = new Set([
   'vega', 'vega-lite', 'echarts', 'diagram', 'svg',
 ])
 /** A line that is only one image: its description may follow on the next line. */
-const IMAGE_ONLY_LINE = /^\s*(?:!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>)\s*$/iu
+const IMAGE_ONLY_LINE = /^\s*(?:!\[[^\]]*\]\([^)]*\)|!\[[^\]]*\]\[[^\]]*\]|<img\b[^>]*>)\s*$/iu
 /**
  * Noise that must never be spoken: links (with or without a scheme), e-mail
  * addresses and local file paths. Reading them character by character is both
@@ -84,6 +84,24 @@ function plainCaption(value: string): string {
     .trim()
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  mdash: '—', ndash: '–', hellip: '…', middot: '·', times: '×',
+  copy: '©', reg: '®', trade: '™', rarr: '→', larr: '←', uarr: '↑', darr: '↓',
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value.replace(/&(#x?[0-9a-f]+|\w+);/giu, (all, name: string) => {
+    if (name[0] === '#') {
+      const code = name[1]?.toLowerCase() === 'x'
+        ? Number.parseInt(name.slice(2), 16)
+        : Number.parseInt(name.slice(1), 10)
+      return Number.isFinite(code) ? String.fromCodePoint(code) : all
+    }
+    return HTML_ENTITIES[name.toLowerCase()] ?? all
+  })
+}
+
 /** Use the image title (hover) first, then a descriptive alt text. */
 export function imageCaption(alt: string, destination: string): string {
   const titleMatch = /(?:^|\s)(?:"([^"]*)"|'([^']*)'|“([^”]*)”)\s*$/u.exec(destination)
@@ -97,6 +115,21 @@ export function imageCaption(alt: string, destination: string): string {
     return candidate
   }
   return ''
+}
+
+/** Split a Markdown image into its alt and hover title, if present. */
+function markdownImageParts(line: string): { alt: string; title: string } | null {
+  const inline = /!\[([^\]]*)\]\(([^)]*)\)/u.exec(line)
+  if (inline) {
+    const destination = inline[2]
+    const titleMatch = /(?:^|\s)(?:"([^"]*)"|'([^']*)'|“([^”]*)”)\s*$/u.exec(destination)
+    return {
+      alt: plainCaption(inline[1]),
+      title: plainCaption(titleMatch?.[1] ?? titleMatch?.[2] ?? titleMatch?.[3] ?? ''),
+    }
+  }
+  const reference = /!\[([^\]]*)\]\[[^\]]*\]/u.exec(line)
+  return reference ? { alt: plainCaption(reference[1]), title: '' } : null
 }
 
 /** A visible caption line directly before/after a visual block. */
@@ -145,6 +178,17 @@ function dshvComment(line: string): string | null {
   return match?.[1]?.trim() || null
 }
 
+function figureSpeechText(block: string): string {
+  const img = /<img\b([^>]*)>/iu.exec(block)
+  const title = img ? htmlAttr(img[1], 'title') : ''
+  const alt = img ? htmlAttr(img[1], 'alt') : ''
+  const titleText = title ? imageCaption('', `"${title}"`) : ''
+  const altText = imageCaption(alt, '')
+  const caption = /<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/iu.exec(block)
+  const captionText = caption ? cleanParagraph([caption[1]]) : ''
+  return titleText || captionText || altText
+}
+
 function isVisualFence(lang: string): boolean {
   return VISUAL_FENCE_LANGS.has(lang.toLowerCase())
 }
@@ -156,11 +200,15 @@ function htmlAttr(attrs: string, name: string): string {
 }
 
 function stripInline(s: string): string {
-  let out = s
+  let out = decodeHtmlEntities(s)
+    .replace(/<!--[\s\S]*?-->/gu, '')
+    .replace(/<br\s*\/?>/giu, ' ')
     .replace(/<img\b([^>]*)>/giu, (_all, attrs: string) => {
       const title = htmlAttr(attrs, 'title')
       return imageCaption(htmlAttr(attrs, 'alt'), title ? `"${title}"` : '')
     })
+    .replace(/^\s*[-*+]\s+\[[ xX]\]\s+/u, '')
+    .replace(/\[[ xX]\]\s+/gu, '')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
@@ -169,11 +217,15 @@ function stripInline(s: string): string {
     .replace(/_([^_\n]+)_/g, '$1')
     .replace(/!\[([^\]]*)\]\(([^)]*)\)/g, (_all, alt: string, destination: string) =>
       imageCaption(alt, destination))
+    .replace(/!\[([^\]]*)\]\[[^\]]*\]/gu, (_all, alt: string) => imageCaption(alt, ''))
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\[[^\]]*\]/gu, '$1')
+    .replace(/\[\^[^\]]+\]/gu, '')
   for (const [re, replacement] of NOISE) out = out.replace(re, replacement)
   // Trailing punctuation left behind by a removed link ("见 github.com/a。").
   return out
     .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+    .replace(/<>/g, '')
     .replace(/[（(]\s*[)）]/g, '')
     .replace(/\s+([，。！？；：、,.!?;:])/g, '$1')
 }
@@ -252,6 +304,9 @@ function cleanParagraph(lines: string[]): string {
   for (const rawLine of lines) {
     if (!rawLine.trim()) continue
     if (/^\s*([-*_])\1{2,}\s*$/.test(rawLine)) continue // --- / *** / ___
+    if (/^\s*\[[^\]]+\]:\s*/u.test(rawLine)) continue // link reference definition
+    if (/^\s*\[\^[^\]]+\]:/u.test(rawLine)) continue // footnote definition
+    if (/^\s*<!--[\s\S]*-->\s*$/u.test(rawLine)) continue // comment/block marker
     let s = rawLine
       .replace(/^\s*>\s?/, '') // blockquote
       .replace(/^\s*#{1,6}\s+/, '') // heading
@@ -367,6 +422,7 @@ export function planFromMarkdown(raw: string): SpeechSegment[] {
   let paragraph: string[] = []
   let pendingHidden: string | null = null
   let pendingTableCaption: string | null = null
+  let inIndentedCode = false
 
   const flushText = (): void => {
     const text = cleanParagraph(paragraph)
@@ -397,17 +453,22 @@ export function planFromMarkdown(raw: string): SpeechSegment[] {
 
   const imageAt = (index: number, override?: string): number => {
     const line = lines[index]
-    const own = stripInline(line).trim()
+    const parts = markdownImageParts(line)
+    const alt = parts?.alt || htmlAttr(line, 'alt')
+    const title = parts?.title || htmlAttr(line, 'title')
+    const titleText = title ? imageCaption('', `"${title}"`) : ''
+    const altText = imageCaption(alt, '')
     const after = imageCaptionLine(lines[nextNonBlank(lines, index + 1)] ?? '') !== null
       ? nextNonBlank(lines, index + 1)
       : -1
     const afterText = after >= 0 ? imageCaptionLine(lines[after]) : null
-    const speech = own || override || afterText || ''
-    const source: SpeechVisualSegment['source'] = own || override ? 'author' : 'legacy'
+    // A visible caption is the author's explanation; it outranks a short alt.
+    const speech = titleText || override || afterText || altText || ''
+    const source: SpeechVisualSegment['source'] = titleText || altText ? 'author' : 'legacy'
     if (speech) {
       pushVisual('image', speech, {
-        alt: htmlAttr(line, 'alt') || undefined,
-        title: htmlAttr(line, 'title') || undefined,
+        alt: alt || undefined,
+        title: title || undefined,
         caption: override ?? afterText ?? undefined,
         source,
       })
@@ -433,7 +494,51 @@ export function planFromMarkdown(raw: string): SpeechSegment[] {
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
+    if (inIndentedCode) {
+      if (!line.trim() || /^(?: {4}|\t)/u.test(line)) continue
+      inIndentedCode = false
+    }
     if (!line.trim()) {
+      flushText()
+      continue
+    }
+
+    // Indented code block: skip the code body, even if it follows a blank line.
+    if (/^(?: {4}|\t)/u.test(line) && !/^\s{4}(?:[-*+]|\d+[.)])\s+/u.test(line)) {
+      flushText()
+      inIndentedCode = true
+      continue
+    }
+
+    // HTML blocks that are never speech: pre/code, inline SVG, collapsed
+    // details, scripts and styles. Figure is handled separately because its
+    // figcaption is the image explanation.
+    if (/^\s*<(pre|svg|details|canvas|script|style|template|iframe|video|audio)\b/iu.test(line)) {
+      const tag = /^\s*<(pre|svg|details|canvas|script|style|template|iframe|video|audio)\b/iu.exec(line)?.[1]?.toLowerCase() ?? ''
+      let end = i
+      if (tag) {
+        const close = new RegExp(`</${tag}\\s*>`, 'iu')
+        while (end < lines.length && !close.test(lines[end])) end += 1
+      }
+      flushText()
+      i = end
+      continue
+    }
+
+    // HTML comments are block markers unless they carry a dshv caption.
+    const hidden = dshvComment(line)
+    if (hidden !== null) {
+      flushText()
+      pendingHidden = hidden
+      continue
+    }
+    if (/^\s*<!--[\s\S]*-->\s*$/u.test(line)) {
+      flushText()
+      continue
+    }
+
+    // Reference links and footnote definitions are metadata, not speech.
+    if (/^\s*\[[^\]]+\]:\s*/u.test(line) || /^\s*\[\^[^\]]+\]:/u.test(line)) {
       flushText()
       continue
     }
@@ -445,8 +550,12 @@ export function planFromMarkdown(raw: string): SpeechSegment[] {
       const block = lines.slice(i, end + 1).join('\n')
       const img = /<img\b([^>]*)>/iu.exec(block)
       const caption = /<figcaption\b[^>]*>([\s\S]*?)<\/figcaption>/iu.exec(block)
-      const own = img ? imageCaption(htmlAttr(img[1], 'alt'), htmlAttr(img[1], 'title') ? `"${htmlAttr(img[1], 'title')}"` : '') : ''
-      const text = own || (caption ? cleanParagraph([caption[1]]) : '')
+      const title = img ? htmlAttr(img[1], 'title') : ''
+      const alt = img ? htmlAttr(img[1], 'alt') : ''
+      const titleText = title ? imageCaption('', `"${title}"`) : ''
+      const altText = imageCaption(alt, '')
+      const captionText = caption ? cleanParagraph([caption[1]]) : ''
+      const text = titleText || captionText || altText
       flushText()
       if (text) pushVisual('image', text, { caption: caption?.[1], source: 'author' })
       i = end
@@ -592,7 +701,7 @@ function segmentFromVisualBlock(block: any): SpeechVisualSegment | null {
   const alt = usable(block.alt)
   let speechText = ''
   if (visualKind === 'image') {
-    speechText = explicit || title || alt || caption
+    speechText = explicit || title || caption || alt
   } else if (visualKind === 'table') {
     speechText = explicit || summary || caption
   } else {
@@ -656,9 +765,16 @@ export class SpeechStreamShaper {
   private buffer = ''
   private inTable = false
   private inFence = false
+  private inIndentedCode = false
+  private inHtmlTable = false
+  private skipHtmlTag: string | null = null
+  private inFigure = false
+  private figureLines: string[] = []
+  private pendingImageAlt: string | null = null
   private afterTable = false
   private captionBeforeTable = false
   private lastLineWasImageCaption = false
+  private suppressNextImageAlt = false
   private lastLineWasTableCaption = false
   private skipNextCaption: 'image' | 'any' | false = false
   private expectImageCaption = false
@@ -693,7 +809,29 @@ export class SpeechStreamShaper {
   /** Is this partial line inside an unfinished image/table/comment? */
   private hold(line: string): boolean {
     if (this.inTable) return true
+    // Hold an open HTML table line until its `</table>`; it is a visual
+    // container, never prose.
+    if (/^\s*<table\b/iu.test(line) && !/<\/table\s*>/iu.test(line)) return true
+    if (this.inHtmlTable) return true
     if (this.inFence) return true
+    if (this.inIndentedCode) return true
+    if (this.skipHtmlTag) return true
+    if (this.inFigure) return true
+    if (this.pendingImageAlt !== null) return true
+    if (/^(?: {4}|\t)/u.test(line)) return true
+    if (/^(?: |\t){1,3}$/u.test(line)) return true
+    if (/^\s*-{1,2}$/u.test(line)) return true
+    // Hold footnote/reference definitions until the newline; a partial
+    // "[^1]: 脚" would otherwise be shaped and its tail spoken as prose.
+    if (/^\s*\[\^[^\]]*\]?:?/u.test(line)) return true
+    if (/^\s*\[[^\]]+\]:/u.test(line)) return true
+    // Hold partial URLs/e-mails; otherwise the tail after the last dot is
+    // shaped and spoken as "com/test" / "example.com".
+    if (/(?:^|\s)(?:h|ht|htt|http|https|https:|https:\/|https:\/\/|ftp|file)(?::\/\/)?[^\s]*$/u.test(line)) return true
+    if (/[\w.+-]+@[\w.-]*$/u.test(line)) return true
+    // A line ending in a bare word may be the first half of an e-mail or URL
+    // split at a dot; hold it one chunk so cleanup sees the whole token.
+    if (/\s[\w.+-]+$/u.test(line) && !/[。！？；：、,.!?;:]\s*$/u.test(line)) return true
     // Hold a partial opening fence; stripInline would otherwise turn ``` into
     // an empty line and leak the code body to the sentence segmenter.
     if (/^\s*(?:`{1,3}|~{1,3})\s*$/u.test(line)) return true
@@ -703,10 +841,16 @@ export class SpeechStreamShaper {
     // raw image markup before IMAGE_ONLY_LINE is recognisable.
     if (/^\s*!$/u.test(line)) return true
     if (/^\s*<$/u.test(line)) return true
+    if (/<[^>]*$/u.test(line)) return true
+    if (/&(?:#?[\w]*|lt|gt|amp|quot|apos|nbsp|mdash|ndash|hellip);?$/u.test(line)) return true
     if (/^\s*<(?:f|fi|fig|figu|figur|figure)/iu.test(line)) return true
+    if (/^\s*<(?:t|ta|tab|tabl|table)$/iu.test(line)) return true
+    if (/^\s*<table(?:[^>]*)$/iu.test(line)) return true
+    if (/^\s*<caption(?:[^>]*)$/iu.test(line)) return true
     const image = line.lastIndexOf('![')
     if (image >= 0 && !/^!\[[^\]]*\]\([^)]*\)/u.test(line.slice(image))) return true
     if (/<img\b[^>]*$/iu.test(line)) return true
+    if (/^\s*<!?(?:-{1,2})?$/u.test(line)) return true
     const comment = line.lastIndexOf('<!--')
     if (comment >= 0 && line.indexOf('-->', comment) < 0) return true
     // Hold an unclosed markdown link; otherwise the sentence splitter can cut
@@ -730,16 +874,106 @@ export class SpeechStreamShaper {
   }
 
   flush(): string {
-    if (!this.buffer) return ''
+    if (!this.buffer) {
+      const pending = this.pendingImageAlt
+      this.pendingImageAlt = null
+      return pending ?? ''
+    }
     const line = this.buffer
     this.buffer = ''
-    return this.shape(line)
+    // Let shape see the held alt so a final caption still wins.
+    const shaped = this.shape(line)
+    const pending = this.pendingImageAlt
+    this.pendingImageAlt = null
+    if (!pending) return shaped
+    return shaped ? `${pending}\n${shaped}` : pending
   }
 
   private shape(line: string): string {
+    // An image alt is held for one line: the next line may be its authored
+    // caption, which must win. A blank line keeps the hold so a caption after
+    // a paragraph break is still recognised.
+    if (this.pendingImageAlt !== null) {
+      const pendingCaption = imageCaptionLine(line)
+      if (pendingCaption !== null) {
+        this.pendingImageAlt = null
+        this.expectImageCaption = false
+        this.lastLineWasImageCaption = true
+        return pendingCaption
+      }
+      if (!line.trim()) return ''
+      const pendingAlt = this.pendingImageAlt
+      this.pendingImageAlt = null
+      const rest = this.shape(line)
+      return rest ? `${pendingAlt}\n${rest}` : pendingAlt
+    }
+
+    // <figure> is buffered until its closing tag; figcaption (or title/alt)
+    // is the only speech.
+    if (this.inFigure) {
+      this.figureLines.push(line)
+      if (/<\/figure\s*>/iu.test(line)) {
+        this.inFigure = false
+        const text = figureSpeechText(this.figureLines.join('\n'))
+        this.figureLines = []
+        if (text) this.lastLineWasImageCaption = true
+        return text
+      }
+      return ''
+    }
+    if (/^\s*<figure\b/iu.test(line)) {
+      this.inFigure = true
+      this.figureLines = [line]
+      if (/<\/figure\s*>/iu.test(line)) {
+        this.inFigure = false
+        const text = figureSpeechText(this.figureLines.join('\n'))
+        this.figureLines = []
+        if (text) this.lastLineWasImageCaption = true
+        return text
+      }
+      return ''
+    }
+
+    // HTML table: only its <caption> is speech; cells are never read.
+    if (this.inHtmlTable) {
+      const cap = /<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(line)
+      if (/<\/table\s*>/iu.test(line)) this.inHtmlTable = false
+      return cap ? cleanParagraph([cap[1]]) : ''
+    }
+    if (/^\s*<table\b/iu.test(line)) {
+      const cap = /<caption\b[^>]*>([\s\S]*?)<\/caption>/iu.exec(line)
+      if (!/<\/table\s*>/iu.test(line)) this.inHtmlTable = true
+      return cap ? cleanParagraph([cap[1]]) : ''
+    }
+
+    // HTML blocks that are never speech: pre/code, SVG, collapsed details,
+    // scripts, styles, embeds.
+    if (this.skipHtmlTag) {
+      if (new RegExp(`</${this.skipHtmlTag}\\s*>`, 'iu').test(line)) this.skipHtmlTag = null
+      return ''
+    }
+    const htmlBlock = /^\s*<(pre|svg|details|canvas|script|style|template|iframe|video|audio)\b/iu.exec(line)
+    if (htmlBlock) {
+      const tag = htmlBlock[1].toLowerCase()
+      if (!new RegExp(`</${tag}\\s*>`, 'iu').test(line)) this.skipHtmlTag = tag
+      return ''
+    }
+
+    if (this.inIndentedCode) {
+      if (!line.trim() || /^(?: {4}|\t)/u.test(line)) return ''
+      this.inIndentedCode = false
+    }
+    if (/^(?: {4}|\t)/u.test(line) && !/^\s{4}(?:[-*+]|\d+[.)])\s+/u.test(line)) {
+      this.inIndentedCode = true
+      return ''
+    }
+
+    if (/^\s*([-*_])\1{2,}\s*$/u.test(line)) return ''
+
+    // Footnote and link-reference definitions are metadata, not speech.
+    if (/^\s*\[\^[^\]]+\]:/u.test(line) || /^\s*\[[^\]]+\]:\s*/u.test(line)) return ''
+
     // Fenced code and mermaid/vega source are never speech. The segmenter
-    // also drops fences, but it runs after this shaper, which removes
-    // backticks as inline markers; keep the fence state here.
     if (this.inFence) {
       if (/^\s*(?:`{3,}|~{3,})\s*$/u.test(line)) this.inFence = false
       return ''
@@ -765,21 +999,41 @@ export class SpeechStreamShaper {
     if (this.expectImageCaption) {
       if (!line.trim()) return line
       this.expectImageCaption = false
-      const imageCaption = imageCaptionLine(line)
-      if (imageCaption !== null) {
+      const imageLineCaption = imageCaptionLine(line)
+      if (imageLineCaption !== null) {
         this.lastLineWasImageCaption = true
         this.lastLineWasTableCaption = false
-        return imageCaption
+        return imageLineCaption
       }
     }
 
     if (IMAGE_ONLY_LINE.test(line)) {
-      const inline = stripInline(line).trim()
-      this.skipNextCaption = inline !== '' || this.lastLineWasImageCaption ? 'image' : false
-      this.expectImageCaption = inline === '' && !this.lastLineWasImageCaption
-      this.lastLineWasImageCaption = inline !== ''
+      const parts = markdownImageParts(line)
+      const title = parts?.title || htmlAttr(line, 'title')
+      const alt = parts?.alt || htmlAttr(line, 'alt')
+      const titleText = title ? imageCaption('', `"${title}"`) : ''
+      const altText = imageCaption(alt, '')
       this.lastLineWasTableCaption = false
-      return inline
+      const hadCaption = this.lastLineWasImageCaption || this.suppressNextImageAlt
+      this.lastLineWasImageCaption = false
+      this.suppressNextImageAlt = false
+      if (hadCaption && !titleText) {
+        // A preceding caption (visible or hidden) already explained this image.
+        this.expectImageCaption = false
+        this.skipNextCaption = 'image'
+        return ''
+      }
+      if (titleText) {
+        this.skipNextCaption = 'image'
+        this.expectImageCaption = false
+        return titleText
+      }
+      // Alt is the fallback when no visible caption follows; hold it for one
+      // line so a post-caption can take precedence, matching replay.
+      this.pendingImageAlt = altText || null
+      this.expectImageCaption = !altText
+      this.lastLineWasImageCaption = false
+      return ''
     }
 
     if (TABLE_ROW.test(line)) {
@@ -816,20 +1070,30 @@ export class SpeechStreamShaper {
       // and table consumers treat it as their own, then clear on that block.
       this.lastLineWasImageCaption = true
       this.lastLineWasTableCaption = true
+      this.suppressNextImageAlt = true
       return hidden
     }
-    const imageCaption = imageCaptionLine(line)
+    const standaloneImageCaption = imageCaptionLine(line)
     const tableCaption = tableCaptionLine(line)
     const genericCaption = captionLine(line)
     if (line.trim() !== '') {
-      this.lastLineWasImageCaption = imageCaption !== null
+      this.lastLineWasImageCaption = standaloneImageCaption !== null
       this.lastLineWasTableCaption = tableCaption !== null
     }
     // Standalone captions are common when DSH emits a visual block and its
     // caption as separate blocks. Never read the label itself.
-    if (imageCaption !== null) return imageCaption
-    if (tableCaption !== null) return tableCaption
-    if (genericCaption !== null) return genericCaption
+    if (standaloneImageCaption !== null) {
+      this.suppressNextImageAlt = true
+      return standaloneImageCaption
+    }
+    if (tableCaption !== null) {
+      this.suppressNextImageAlt = true
+      return tableCaption
+    }
+    if (genericCaption !== null) {
+      this.suppressNextImageAlt = true
+      return genericCaption
+    }
     // Resolve markdown links before the sentence splitter sees them. A URL
     // contains dots, so splitting first would speak “com/test)” as a sentence.
     const links = line

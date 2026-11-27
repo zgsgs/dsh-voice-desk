@@ -1,0 +1,296 @@
+[
+  {
+    "id": "plain",
+    "category": "普通段落",
+    "markdown": "这是一段普通正文。",
+    "expected": "这是一段普通正文。"
+  },
+  {
+    "id": "heading",
+    "category": "标题",
+    "markdown": "## 小标题\n正文。",
+    "expected": "小标题\n正文。"
+  },
+  {
+    "id": "list",
+    "category": "列表",
+    "markdown": "- 第一项\n- 第二项",
+    "expected": "第一项\n第二项"
+  },
+  {
+    "id": "task",
+    "category": "任务列表",
+    "markdown": "- [x] 已完成\n- [ ] 待办",
+    "expected": "已完成\n待办"
+  },
+  {
+    "id": "quote",
+    "category": "引用",
+    "markdown": "> 引用一句话。",
+    "expected": "引用一句话。"
+  },
+  {
+    "id": "inlineCode",
+    "category": "行内代码",
+    "markdown": "运行 `npm test` 即可。",
+    "expected": "运行 npm test 即可。"
+  },
+  {
+    "id": "codeFence",
+    "category": "代码围栏",
+    "markdown": "```js\nconst secret = 1\n```\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "indentedCode",
+    "category": "缩进代码",
+    "markdown": "    这是缩进代码\n    第二行\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "tildeFence",
+    "category": "波浪线围栏",
+    "markdown": "~~~python\nprint(1)\n~~~\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "mermaid",
+    "category": "流程图",
+    "markdown": "```mermaid\nflowchart LR\nA[开始] --> B[解析]\n```\n流程图说明：先解析，再校验。",
+    "expected": "先解析，再校验。"
+  },
+  {
+    "id": "vega",
+    "category": "图表",
+    "markdown": "```vega-lite\n{\"mark\":\"bar\"}\n```\n图表说明：下半年回升。",
+    "expected": "下半年回升。"
+  },
+  {
+    "id": "tableAfter",
+    "category": "表格后置说明",
+    "markdown": "| 版本 | 延迟 |\n|---|---|\n| 31 | 20ms |\n表格说明：31 版延迟最低。",
+    "expected": "31 版延迟最低。"
+  },
+  {
+    "id": "tableBefore",
+    "category": "表格前置说明",
+    "markdown": "表格说明：31 版延迟最低。\n| 版本 | 延迟 |\n|---|---|\n| 31 | 20ms |",
+    "expected": "31 版延迟最低。"
+  },
+  {
+    "id": "tableRich",
+    "category": "表格含链接代码",
+    "markdown": "| 项 | 值 |\n|---|---|\n| [链接](https://example.com) | `code` |\n表格说明：只读说明。",
+    "expected": "只读说明。"
+  },
+  {
+    "id": "htmlTable",
+    "category": "HTML 表格",
+    "markdown": "<table><caption>表格说明：31版延迟最低。</caption><tr><td>31</td><td>20ms</td></tr></table>",
+    "expected": "31版延迟最低。"
+  },
+  {
+    "id": "htmlTableMulti",
+    "category": "多行 HTML 表格",
+    "markdown": "<table>\n<caption>表格说明：31版延迟最低。</caption>\n<tr><td>31</td><td>20ms</td></tr>\n</table>",
+    "expected": "31版延迟最低。"
+  },
+  {
+    "id": "imageAlt",
+    "category": "图片 alt",
+    "markdown": "![海边风景](https://example.com/a.png)",
+    "expected": "海边风景"
+  },
+  {
+    "id": "imageTitle",
+    "category": "图片 title",
+    "markdown": "![海边风景](https://example.com/a.png \"这张图展示海边\")",
+    "expected": "这张图展示海边"
+  },
+  {
+    "id": "imageCaptionAfter",
+    "category": "图片后置说明",
+    "markdown": "![风景](x.png)\n图片说明：这张图展示海边。",
+    "expected": "这张图展示海边。"
+  },
+  {
+    "id": "imageCaptionBefore",
+    "category": "图片前置说明",
+    "markdown": "图片说明：这张图展示海边。\n![风景](x.png)",
+    "expected": "这张图展示海边。"
+  },
+  {
+    "id": "figure",
+    "category": "figure 单行",
+    "markdown": "<figure><img src=\"x.png\" alt=\"风景\"><figcaption>这张图展示海边。</figcaption></figure>",
+    "expected": "这张图展示海边。"
+  },
+  {
+    "id": "figureMulti",
+    "category": "figure 多行",
+    "markdown": "<figure>\n<img src=\"x.png\" alt=\"风景\">\n<figcaption>这张图展示海边。</figcaption>\n</figure>\n正文。",
+    "expected": "这张图展示海边。\n正文。"
+  },
+  {
+    "id": "refImage",
+    "category": "引用式图片",
+    "markdown": "![风景][img]\n图片说明：这张图展示海边。\n\n[img]: x.png",
+    "expected": "这张图展示海边。"
+  },
+  {
+    "id": "htmlImg",
+    "category": "HTML 图片",
+    "markdown": "<img src=\"x.png\" alt=\"风景\" title=\"这张图展示海边\">",
+    "expected": "这张图展示海边"
+  },
+  {
+    "id": "markdownLink",
+    "category": "Markdown 链接",
+    "markdown": "参考链接：[示例链接](https://example.com/test)。",
+    "expected": "参考链接：示例链接。"
+  },
+  {
+    "id": "refLink",
+    "category": "引用式链接",
+    "markdown": "参考[示例][doc]。\n\n[doc]: https://example.com/doc",
+    "expected": "参考示例。"
+  },
+  {
+    "id": "bareUrl",
+    "category": "裸链接",
+    "markdown": "详情见 https://example.com/test 。",
+    "expected": "详情见。"
+  },
+  {
+    "id": "autolink",
+    "category": "自动链接",
+    "markdown": "详情见 <https://example.com/test>。",
+    "expected": "详情见。"
+  },
+  {
+    "id": "email",
+    "category": "邮箱",
+    "markdown": "联系 test@example.com 。",
+    "expected": "联系。"
+  },
+  {
+    "id": "footnote",
+    "category": "脚注",
+    "markdown": "正文[^1]。\n\n[^1]: 脚注内容。",
+    "expected": "正文。"
+  },
+  {
+    "id": "htmlPre",
+    "category": "HTML pre",
+    "markdown": "<pre><code>secret</code></pre>\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "svg",
+    "category": "SVG",
+    "markdown": "<svg><text>图表文字</text></svg>\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "details",
+    "category": "折叠块",
+    "markdown": "<details><summary>展开</summary>隐藏内容</details>\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "script",
+    "category": "脚本",
+    "markdown": "<script>alert(1)</script>\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "htmlEntity",
+    "category": "HTML 实体",
+    "markdown": "&lt;div&gt; 标签。",
+    "expected": "标签。"
+  },
+  {
+    "id": "blockMarker",
+    "category": "块标记",
+    "markdown": "<!-- block:start -->\n正文\n<!-- block:end -->",
+    "expected": "正文"
+  },
+  {
+    "id": "hiddenCaption",
+    "category": "隐藏说明",
+    "markdown": "<!-- dshv: 这张图展示海边 -->\n![风景](x.png)",
+    "expected": "这张图展示海边"
+  },
+  {
+    "id": "br",
+    "category": "HTML br",
+    "markdown": "第一行<br>第二行。",
+    "expected": "第一行 第二行。"
+  },
+  {
+    "id": "math",
+    "category": "数学公式",
+    "markdown": "公式说明：这是质能方程 $E=mc^2$。",
+    "expected": "公式说明：这是质能方程。"
+  },
+  {
+    "id": "jsonFence",
+    "category": "JSON 围栏",
+    "markdown": "```json\n{\"a\":1}\n```\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "diffFence",
+    "category": "diff 围栏",
+    "markdown": "```diff\n+ added\n- removed\n```\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "asciiFence",
+    "category": "ASCII 图",
+    "markdown": "```\n+---+\n| x |\n+---+\n```\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "media",
+    "category": "音视频标签",
+    "markdown": "<audio src=\"a.mp3\"></audio>\n<video src=\"v.mp4\"></video>\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "inlineHtml",
+    "category": "行内 HTML",
+    "markdown": "点<a href=\"https://example.com\">这里</a>查看。",
+    "expected": "点这里查看。"
+  },
+  {
+    "id": "emoji",
+    "category": "Emoji",
+    "markdown": "✅ 已完成，❌ 失败。",
+    "expected": "完成 已完成，失败 失败。"
+  },
+  {
+    "id": "hr",
+    "category": "分隔线",
+    "markdown": "---\n正文。",
+    "expected": "正文。"
+  },
+  {
+    "id": "dataImage",
+    "category": "data URI 图片",
+    "markdown": "![风景](data:image/png;base64,AAAA)\n图片说明：这张图展示海边。",
+    "expected": "这张图展示海边。"
+  },
+  {
+    "id": "base64Image",
+    "category": "base64 参数图片",
+    "markdown": "![风景](https://example.com/a.png?x=AAAA)\n图片说明：这张图展示海边。",
+    "expected": "这张图展示海边。"
+  },
+  {
+    "id": "canvas",
+    "category": "canvas",
+    "markdown": "<canvas>图表文字</canvas>\n正文。",
+    "expected": "正文。"
+  }
+]

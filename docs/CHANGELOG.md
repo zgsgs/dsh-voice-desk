@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.35.2] — 2026-11-28
+
+### Changed
+
+- 图片说明优先级改为 `title → 可见 caption（图片说明/figcaption）→ alt`；`alt` 只在没有可见说明时兜底，与“图片说明后置”的生成习惯一致。
+- 新增 `test/speech-forms.fixtures.json` 与 `test/speech-forms.test.mjs`：49 种输出形态 × `1/2/4/8/16` 字符 delta，重播必须等于作者预期，首播必须等于重播。
+- 覆盖：普通段落、标题、列表、任务列表、引用、行内代码、代码围栏、缩进代码、波浪线围栏、Mermaid、Vega、Markdown 表格前后置说明、HTML 表格（单行/多行）、图片 alt/title/前置/后置说明、`<figure>`（单行/多行）、引用式图片、HTML `<img>`、行内/引用式链接、裸链接、autolink、邮箱、脚注、HTML `<pre>/<svg>/<details>/<canvas>/<script>`、HTML 实体、块标记、隐藏说明、`<br>`、数学公式、JSON/diff/ASCII 围栏、音视频标签、行内 HTML、Emoji、分隔线、data URI/base64 图片。
+
+### Fixed
+
+- 首播补齐：缩进代码、HTML 表格/`<pre>/<svg>/<details>/<canvas>`、引用式图片/链接、脚注定义、HTML 实体、块标记、URL/邮箱尾部、水平分隔线、任务列表复选框。
+- 首播与重播的图片优先级统一：图片行先暂存 `alt` 一行，下一条可见说明优先；前置说明/隐藏说明已读时不再重复读 `alt`。
+- `npm run build && npm test && node verify-client.mjs` 全绿：host 用例全过，vitest 100 例全过。
+
 ## [0.8.2-desk.35.1] — 2026-11-28
 
 ### Fixed

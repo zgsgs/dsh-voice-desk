@@ -51,7 +51,7 @@ type SpeechSegment = SpeechTextSegment | SpeechVisualSegment
 
 | 类型 | 优先级 |
 | --- | --- |
-| 图片 | `speechText` → `title` → `alt` → `caption` → 跳过 |
+| 图片 | `speechText` → `title` → 可见 `caption`（图片说明/figcaption） → `alt` → 跳过 |
 | 图表 / 流程图 | `speechText` → `summary` → `caption` → `title` / `alt` → 跳过 |
 | 表格 | `speechText` → `summary` → `caption` → 跳过 |
 
@@ -68,10 +68,10 @@ type SpeechSegment = SpeechTextSegment | SpeechVisualSegment
 优先使用语义字段，而不是中文标签：
 
 1. 原生视觉 block：`speechText` 或 `summary`；
-2. 图片：Markdown `title`，例如 `![趋势图](chart.png "销量趋势：下半年回升")`；
+2. 图片：Markdown `title` 或后置/前置 `图片说明：…`；`<figure>` 用 `<figcaption>`；`alt` 只在没有可见说明时兜底；
 3. 图表 / 流程图：HTML `<figcaption>`，或 `visual` fence 的 `caption`；
 4. 表格：HTML `<caption>`，或表格前/后的 `表格说明：…`（标签会被剥掉，只读解释）；
-5. 兜底：图片 `alt` 只写屏幕阅读器需要的简短说明，不写“图片”二字。
+5. 兜底：图片 `alt` 只在没有 `title`/`caption`/`figcaption` 时朗读，且只写简短说明，不写“图片”二字。
 
 推荐写法：
 
@@ -125,6 +125,6 @@ node verify-client.mjs
 ## 8. 已知边界
 
 - DSH 当前不发原生 `image` / `table` / `chart` block；原生分支是适配层，主路径是 Markdown。
-- `planFromMarkdown` 支持常见 Markdown 子集：图片、链接、GFM 表格、HTML table caption、`<figure>/<figcaption>`、`visual` fence、旧式中文说明标签。
+- `planFromMarkdown` 支持常见 Markdown 子集：图片（行内/引用式）、链接（行内/引用式）、脚注、GFM 表格、HTML table caption、`<figure>/<figcaption>`、`visual` fence、缩进代码、HTML `<pre>/<svg>/<details>/<canvas>/<script>`、旧式中文说明标签。
 - 复杂嵌套表格、合并单元格、超长 Mermaid 只保证“不读原始内容”，不保证生成摘要。
 - 摘要质量由生成端负责；插件只负责“读哪一段”和“不读哪一段”。
