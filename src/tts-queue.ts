@@ -42,6 +42,10 @@ const RETRY_BASE_MS = 1000
 const RETRY_MAX_MS = 30_000
 /** Give up (and drop the pending sentences) after this many consecutive fails. */
 const MAX_RETRIES = 5
+/** Recent synthesized sentences kept for replay / duplicate lines. */
+const CACHE_MAX_ENTRIES = 32
+/** Hard cap so a long session cannot grow the plugin's memory without bound. */
+const CACHE_MAX_BYTES = 12 * 1024 * 1024
 
 const CJK_CHAR = /[\u3400-\u4dbf\u4e00-\u9fff]/
 const LATIN_CHAR = /[A-Za-z]/
@@ -126,6 +130,9 @@ export class TtsQueue {
   private readonly voices: Record<SpeechLang, string>
   private readonly engines = new Map<SpeechLang, Engine>()
   private readonly prosody?: ProsodyOptions
+  /** LRU-ish cache of synthesized MP3s, keyed by language + text. */
+  private readonly cache = new Map<string, Buffer>()
+  private cacheBytes = 0
 
   constructor(options: { voice?: string; voiceEn?: string; prosody?: ProsodyOptions } = {}) {
     this.voices = {
@@ -158,6 +165,55 @@ export class TtsQueue {
         throw e
       })
     return engine.ready
+  }
+
+  private cacheKey(item: QueuedSentence): string {
+    return `${item.lang}\u0000${item.text}`
+  }
+
+  private remember(key: string, audio: Buffer): void {
+    if (audio.length > CACHE_MAX_BYTES) return
+    const previous = this.cache.get(key)
+    if (previous) this.cacheBytes -= previous.length
+    // Re-insert so the most recently used sentence is last.
+    this.cache.delete(key)
+    this.cache.set(key, audio)
+    this.cacheBytes += audio.length
+    while (this.cache.size > CACHE_MAX_ENTRIES || this.cacheBytes > CACHE_MAX_BYTES) {
+      const oldest = this.cache.keys().next().value as string | undefined
+      if (oldest === undefined) break
+      const dropped = this.cache.get(oldest)
+      this.cache.delete(oldest)
+      if (dropped) this.cacheBytes -= dropped.length
+    }
+  }
+
+  private emitFrame(
+    sessionId: string,
+    q: SessionQueue,
+    item: QueuedSentence,
+    audio: Buffer,
+  ): void {
+    // Barge-in happened while this sentence was synthesizing: drop it.
+    if (item.epoch !== q.epoch) return
+    const frame: VoiceFrame = {
+      sessionId,
+      seq: q.seq++,
+      text: item.text,
+      audio: audio.toString('base64'),
+    }
+    for (const fn of this.listeners) {
+      try {
+        fn(frame)
+      } catch {
+        // listener errors must not kill the pump
+      }
+    }
+  }
+
+  /** Open the Edge TTS socket before the first sentence needs it. */
+  prewarm(lang: SpeechLang = 'zh'): void {
+    void this.ensureReady(lang).catch(() => undefined)
   }
 
   subscribe(listener: FrameListener): () => void {
@@ -251,6 +307,20 @@ export class TtsQueue {
     try {
       while (q.pending.length > 0) {
         const item = q.pending[0]
+        if (item.epoch !== q.epoch) {
+          q.pending.shift()
+          continue
+        }
+        const key = this.cacheKey(item)
+        const cached = this.cache.get(key)
+        if (cached) {
+          q.pending.shift()
+          q.failures = 0
+          // Touch the entry so frequently replayed lines survive eviction.
+          this.remember(key, cached)
+          this.emitFrame(sessionId, q, item, cached)
+          continue
+        }
         // Handshake first, without shifting: a failure keeps the sentence for
         // the retry instead of dropping it.
         await this.ensureReady(item.lang)
@@ -265,21 +335,8 @@ export class TtsQueue {
           const buf = Buffer.concat(chunks)
           // A valid MP3 frame starts with a sync word; drop metadata garbage.
           if (buf.length === 0 || buf[0] !== MP3_MAGIC) continue
-          // Barge-in happened while this sentence was synthesizing: drop it.
-          if (item.epoch !== q.epoch) continue
-          const frame: VoiceFrame = {
-            sessionId,
-            seq: q.seq++,
-            text: item.text,
-            audio: buf.toString('base64'),
-          }
-          for (const fn of this.listeners) {
-            try {
-              fn(frame)
-            } catch {
-              // listener errors must not kill the pump
-            }
-          }
+          this.remember(key, buf)
+          this.emitFrame(sessionId, q, item, buf)
         } catch (e) {
           // One failed sentence must not stop the queue; report and continue.
           // eslint-disable-next-line no-console

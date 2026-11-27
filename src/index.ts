@@ -206,6 +206,9 @@ export function apply(ctx: Context, config: Config): void {
           res.write(`event: audio\ndata: ${JSON.stringify(frame)}\n\n`)
         }
         clients.add(send)
+        // Opening the voice socket at app connect hides the first-sentence
+        // handshake; a failure is retried when the first sentence arrives.
+        queue.prewarm('zh')
         const heartbeat = setInterval(() => {
           res.write(': hb\n')
         }, 25000)
