@@ -27,4 +27,24 @@ describe('assistantText', () => {
       { type: 'table', caption: '表格说明：31 版延迟最低。' },
     ])).toBe('前面\n2026 年销量趋势图\n图表说明：下半年回升。\n表格说明：31 版延迟最低。')
   })
+
+  it('prefers a descriptive hover title over a generic alt', () => {
+    expect(assistantText([
+      { type: 'image', alt: '趋势图', title: '趋势图：下半年回升' },
+    ])).toBe('趋势图：下半年回升')
+  })
+
+  it('drops a duplicate post-caption when the visual already has a caption', () => {
+    expect(assistantText([
+      { type: 'image', alt: '趋势图', title: '趋势图：下半年回升' },
+      { type: 'text', text: '图片说明：这句不该被读。' },
+    ])).toBe('趋势图：下半年回升')
+  })
+
+  it('keeps a post-caption when the visual has no caption', () => {
+    expect(assistantText([
+      { type: 'image', alt: '图片' },
+      { type: 'text', text: '图片说明：这是一张测试图。' },
+    ])).toBe('图片说明：这是一张测试图。')
+  })
 })

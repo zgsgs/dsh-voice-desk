@@ -124,6 +124,17 @@ function tableCaptionLine(value: string | undefined): string | null {
   return match?.[1]?.trim() || null
 }
 
+/**
+ * If a whole block is one visible caption line, return the spoken content
+ * after the label; otherwise null. Used by replay to drop a duplicate
+ * post-caption when the visual block already carried a title.
+ */
+export function captionOnlyText(value: string): string | null {
+  const text = String(value ?? '').trim()
+  if (!text || text.includes('\n')) return null
+  return captionLine(text)
+}
+
 /** Hidden caption written by the generator: <!-- dshv: ... --> */
 function dshvComment(line: string): string | null {
   const match = /^\s*<!--\s*dshv(?:oice)?\s*:\s*(.*?)\s*-->\s*$/iu.exec(line)
@@ -378,6 +389,12 @@ export function cleanForSpeech(raw: string): string {
     .replace(/ +([，。！？；：、,.!?;:])/g, '$1')
     .replace(/^[\s，。！？；：、,.!?;:]+/, '')
     .trim()
+    .split('\n')
+    // A caption line that survived as standalone text must never speak its
+    // own label (“图片说明：…”). Only the explanation after the colon is speech.
+    .map((line) => captionLine(line) ?? line)
+    .join('\n')
+    .trim()
 }
 /**
  * Streaming variant of `cleanForSpeech`: hold only an unfinished visual
@@ -397,8 +414,16 @@ export class SpeechStreamShaper {
   private captionBeforeTable = false
   private lastLineWasImageCaption = false
   private lastLineWasTableCaption = false
-  private skipNextCaption = false
+  private skipNextCaption: 'image' | 'any' | false = false
   private expectImageCaption = false
+
+  /**
+   * A visual block already spoke its own caption. The next text block may be
+   * a human-written “图片说明：…” duplicate; drop that one caption line.
+   */
+  suppressNextCaption(kind: 'image' | 'any' = 'any'): void {
+    this.skipNextCaption = kind
+  }
 
   feed(chunk: string): string {
     this.buffer += chunk
@@ -439,7 +464,10 @@ export class SpeechStreamShaper {
   }
 
   private shape(line: string): string {
-    if (this.skipNextCaption && imageCaptionLine(line) !== null) {
+    if (
+      this.skipNextCaption &&
+      (this.skipNextCaption === 'any' ? captionLine(line) !== null : imageCaptionLine(line) !== null)
+    ) {
       this.skipNextCaption = false
       this.expectImageCaption = false
       return ''
@@ -461,7 +489,7 @@ export class SpeechStreamShaper {
 
     if (IMAGE_ONLY_LINE.test(line)) {
       const inline = stripInline(line).trim()
-      this.skipNextCaption = inline !== '' || this.lastLineWasImageCaption
+      this.skipNextCaption = inline !== '' || this.lastLineWasImageCaption ? 'image' : false
       this.expectImageCaption = inline === '' && !this.lastLineWasImageCaption
       this.lastLineWasImageCaption = inline !== ''
       this.lastLineWasTableCaption = false
@@ -504,12 +532,18 @@ export class SpeechStreamShaper {
       this.lastLineWasTableCaption = true
       return hidden
     }
-    const isImageCaption = imageCaptionLine(line) !== null
-    const isTableCaption = tableCaptionLine(line) !== null
+    const imageCaption = imageCaptionLine(line)
+    const tableCaption = tableCaptionLine(line)
+    const genericCaption = captionLine(line)
     if (line.trim() !== '') {
-      this.lastLineWasImageCaption = isImageCaption
-      this.lastLineWasTableCaption = isTableCaption
+      this.lastLineWasImageCaption = imageCaption !== null
+      this.lastLineWasTableCaption = tableCaption !== null
     }
+    // Standalone captions are common when DSH emits a visual block and its
+    // caption as separate blocks. Never read the label itself.
+    if (imageCaption !== null) return imageCaption
+    if (tableCaption !== null) return tableCaption
+    if (genericCaption !== null) return genericCaption
     return stripInline(line)
   }
 }

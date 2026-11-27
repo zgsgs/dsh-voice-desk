@@ -784,6 +784,9 @@ export async function* tapStream(
           if (caption) {
             flushText()
             speakPiece(caption)
+            // The visual already supplied its caption. If DSH follows it with
+            // a visible “图片说明：…” / “表格说明：…” text block, drop that duplicate.
+            shaper.suppressNextCaption()
           }
         }
       }

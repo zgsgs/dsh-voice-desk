@@ -66,7 +66,7 @@ function assert(cond, label, extra) {
 // 3c. visible caption line before a table is the only table text spoken
 {
   const out = cleanForSpeech('前面。\n表格说明：这张表对比 2021 和 2023 年销量。\n| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |')
-  assert(out.includes('表格说明'), 'visible table caption kept', out)
+  assert(out.includes('这张表对比 2021 和 2023 年销量。') && !out.includes('表格说明'), 'visible table caption kept without label', out)
   assert(!out.includes('120') && !out.includes('|'), 'visible caption table body skipped', out)
 }
 
@@ -180,7 +180,7 @@ function assert(cond, label, extra) {
   shaped += shaper.flush()
   assert(shaped.includes('销量趋势：下半年回升'), 'stream image caption kept', shaped)
   assert(!shaped.includes('chart.png') && !shaped.includes('!['), 'stream image markup gone', shaped)
-  assert(shaped.includes('表格说明：这张表对比'), 'stream table caption kept', shaped)
+  assert(shaped.includes('这张表对比 2021 和 2023 年销量。') && !shaped.includes('表格说明'), 'stream table caption kept without label', shaped)
   assert(!shaped.includes('| 2021 |') && !shaped.includes('| --- |'), 'stream table rows skipped', shaped)
   assert(shaped.includes('末尾'), 'stream text after table kept', shaped)
 }
@@ -210,6 +210,18 @@ function assert(cond, label, extra) {
 
   const table = cleanForSpeech('| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n表格说明：2021 到 2023 年销量上涨。\n')
   assert(table === '2021 到 2023 年销量上涨。', 'post-table caption read', table)
+}
+
+// 16c. a caption that arrives as its own block still drops the label
+{
+  const image = cleanForSpeech('图片说明：这是一张测试用的风景图。')
+  assert(image === '这是一张测试用的风景图。', 'standalone image caption label stripped', image)
+
+  const table = cleanForSpeech('表格说明：31 版延迟最低。')
+  assert(table === '31 版延迟最低。', 'standalone table caption label stripped', table)
+
+  const chart = cleanForSpeech('图表说明：下半年回升。')
+  assert(chart === '下半年回升。', 'standalone chart caption label stripped', chart)
 }
 
 // 17. stream shaping and replay agree when explanations follow the visuals

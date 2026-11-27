@@ -25,8 +25,8 @@ for await (const _ of tapStream('visual-1', stream(), queue, { clean: true, engl
 const said = spoken.join(' | ')
 if (!said.includes('销量趋势：下半年回升')) throw new Error('auto missed image caption: ' + said)
 if (said.includes('chart.png') || said.includes('| 2021 |') || said.includes('| 年份 |')) throw new Error('auto read visual content: ' + said)
-if (!said.includes('图表说明：下半年回升')) throw new Error('auto missed chart block caption: ' + said)
-if (!said.includes('表格说明：这张表对比')) throw new Error('auto missed table caption: ' + said)
+if (!said.includes('下半年回升')) throw new Error('auto missed chart block caption: ' + said)
+if (!said.includes('这张表对比')) throw new Error('auto missed table caption: ' + said)
 
 // Replay uses the same message blocks. Normalising whitespace must yield the
 // same speakable text as first playback.
@@ -37,4 +37,41 @@ if (normalise(spoken.join('')) !== normalise(replay)) {
 }
 console.log('  ok  auto visual captions:', said)
 console.log('  ok  first playback matches replay')
+
+// A visual block with its own title, followed by a separate caption-only text
+// block. The post-caption is a duplicate and must not be spoken.
+{
+  const duplicateSpoken = []
+  const duplicateQueue = { enqueue(_sessionId, text) { duplicateSpoken.push(text) } }
+  async function* duplicateStream() {
+    yield { type: 'block-end', index: 0, block: { type: 'image', alt: '趋势图', title: '趋势图：下半年回升' } }
+    yield { type: 'text-delta', index: 1, text: '图片说明：这句不该被读。\n' }
+    yield { type: 'block-end', index: 1, block: { type: 'text', text: '图片说明：这句不该被读。\n' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  for await (const _ of tapStream('visual-dup', duplicateStream(), duplicateQueue, { clean: true, english: 'read' })) {}
+  const text = duplicateSpoken.join(' | ')
+  if (!text.includes('趋势图：下半年回升')) throw new Error('missing visual title: ' + text)
+  if (text.includes('不该被读') || text.includes('图片说明')) throw new Error('read duplicate post-caption: ' + text)
+}
+
+// A visual block with no caption, followed by a visible caption-only text
+// block. Read only the explanation, never the label.
+{
+  const captionSpoken = []
+  const captionQueue = { enqueue(_sessionId, text) { captionSpoken.push(text) } }
+  async function* captionStream() {
+    yield { type: 'block-end', index: 0, block: { type: 'image', alt: '图片' } }
+    yield { type: 'text-delta', index: 1, text: '图片说明：这是一张测试图。\n' }
+    yield { type: 'block-end', index: 1, block: { type: 'text', text: '图片说明：这是一张测试图。\n' } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  for await (const _ of tapStream('visual-caption', captionStream(), captionQueue, { clean: true, english: 'read' })) {}
+  const text = captionSpoken.join(' | ')
+  if (!text.includes('这是一张测试图。')) throw new Error('missing post-caption: ' + text)
+  if (text.includes('图片说明')) throw new Error('read caption label: ' + text)
+}
+
+console.log('  ok  duplicate post-captions suppressed')
+console.log('  ok  caption labels stripped')
 console.log('\nALL STREAM VISUAL TESTS PASSED')
