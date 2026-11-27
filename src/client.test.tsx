@@ -66,6 +66,7 @@ vi.mock('./asr.ts', () => ({
 const {
   MicButton, ReplayButton, VoiceSettings, __resetVoiceConfigCache,
   setShortcut, shortcutSettings, __resetShortcutCache,
+  speechSettings, __resetSpeechCache,
 } = await import('./client.tsx')
 import { highlightSettings, __resetHighlightCache } from './highlight-settings.ts'
 
@@ -78,6 +79,7 @@ beforeEach(() => {
   engineHandles.current = null
   __resetShortcutCache()
   __resetHighlightCache()
+  __resetSpeechCache()
   try { localStorage.clear() } catch { /* jsdom storage */ }
   // The config is cached per page load; reset it so each test's fetch stub
   // (and hotkey/basePath) takes effect.
@@ -844,6 +846,32 @@ describe('VoiceSettings', () => {
     fireEvent.keyDown(window, { key: ' ' })
     expect(shortcutSettings().toggle).toBe('Control')
     expect(screen.getByRole('alert').textContent).toContain('占用')
+  })
+
+  it('changes voice, rate, volume, auto-read and English handling', () => {
+    render(<VoiceSettings />)
+    fireEvent.change(screen.getByLabelText('中文音色'), { target: { value: 'zh-CN-YunxiNeural' } })
+    fireEvent.change(screen.getByLabelText('英文音色'), { target: { value: 'en-US-JennyNeural' } })
+    fireEvent.change(screen.getByLabelText('语速'), { target: { value: '1.15' } })
+    fireEvent.change(screen.getByLabelText('音量'), { target: { value: '75' } })
+    fireEvent.click(screen.getByText('手动播放'))
+    fireEvent.click(screen.getByText('跳过英文'))
+
+    expect(screen.getByText('1.15×')).toBeTruthy()
+    expect(screen.getByText('75%')).toBeTruthy()
+    expect(speechSettings()).toMatchObject({
+      voice: 'zh-CN-YunxiNeural',
+      voiceEn: 'en-US-JennyNeural',
+      rate: 1.15,
+      volume: 75,
+      autoRead: false,
+      english: 'skip',
+    })
+    expect(JSON.parse(localStorage.getItem('dsh-voice:speech') ?? '{}')).toMatchObject({
+      voice: 'zh-CN-YunxiNeural',
+      autoRead: false,
+      english: 'skip',
+    })
   })
 
   it('changes the read-along color and opacity from the settings tab', () => {

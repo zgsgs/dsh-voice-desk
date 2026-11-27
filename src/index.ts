@@ -91,6 +91,10 @@ export interface Config {
   basePath: string
   voice: string
   voiceEn: string
+  /** TTS rate multiplier (1 = normal). */
+  rate: number
+  /** TTS volume 0-100. */
+  volume: number
   enabled: boolean
   cacheDir: string
   asr: AsrRuntimeConfig
@@ -102,6 +106,8 @@ export const Config: z<Config> = z.object({
   basePath: z.string().default('/dsh-voice-api'),
   voice: z.string().default('zh-CN-XiaoxiaoNeural'),
   voiceEn: z.string().default('en-US-AriaNeural'),
+  rate: z.number().min(0.7).max(1.3).default(1),
+  volume: z.number().min(30).max(100).default(100),
   enabled: z.boolean().default(true),
   cacheDir: z.string().default(join(os.homedir(), '.cache', 'dsh-voice', 'models')),
   asr: z
@@ -144,7 +150,20 @@ export function apply(ctx: Context, config: Config): void {
 
   // --- SSE fan-out: every client connection receives every voice frame. ---
   const clients = new Set<(frame: VoiceFrame) => void>()
-  const queue = new TtsQueue({ voice: config.voice, voiceEn: config.voiceEn })
+  // Older profiles and test stubs may omit these; normalize once so the
+  // settings endpoint and the queue always see concrete values.
+  config.voice = config.voice ?? 'zh-CN-XiaoxiaoNeural'
+  config.voiceEn = config.voiceEn ?? 'en-US-AriaNeural'
+  const initialRate = Number.isFinite(config.rate) ? config.rate : 1
+  const initialVolume = Number.isFinite(config.volume) ? config.volume : 100
+  config.rate = initialRate
+  config.volume = initialVolume
+  config.reply = config.reply ?? { mode: 'auto' }
+  const queue = new TtsQueue({
+    voice: config.voice,
+    voiceEn: config.voiceEn,
+    prosody: { rate: initialRate, volume: initialVolume },
+  })
   // Test stubs and older configs may omit `speech`; fall back to the schema
   // defaults instead of crashing the tap.
   const speech: Required<SpeechOptions> = config.speech ?? {
@@ -291,6 +310,66 @@ export function apply(ctx: Context, config: Config): void {
     }),
   )
 
+  // Runtime voice/rate/volume settings from the plugin settings tab. They are
+  // applied immediately; the client mirrors them to localStorage so a host
+  // restart can be re-synced on the next connection.
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: `${base}/settings`,
+      handler: (req, res: ServerResponse) => {
+        let body = ''
+        req.on('data', (c) => { body += c })
+        req.on('end', () => {
+          try {
+            const patch = JSON.parse(body || '{}') as Record<string, unknown>
+            const voice = typeof patch.voice === 'string' && /^zh-CN-[A-Za-z]+Neural$/.test(patch.voice)
+              ? patch.voice
+              : config.voice
+            const voiceEn = typeof patch.voiceEn === 'string' && /^en-US-[A-Za-z]+Neural$/.test(patch.voiceEn)
+              ? patch.voiceEn
+              : config.voiceEn
+            const rate = typeof patch.rate === 'number'
+              ? Math.min(1.3, Math.max(0.7, patch.rate))
+              : config.rate
+            const volume = typeof patch.volume === 'number'
+              ? Math.min(100, Math.max(30, Math.round(patch.volume)))
+              : config.volume
+            if (typeof patch.autoRead === 'boolean') {
+              config.reply = { mode: patch.autoRead ? 'auto' : 'manual' }
+            }
+            if (patch.english === 'skip' || patch.english === 'read') {
+              speech.english = patch.english
+            }
+            config.voice = voice
+            config.voiceEn = voiceEn
+            config.rate = rate
+            config.volume = volume
+            queue.updateVoices(voice, voiceEn)
+            queue.updateProsody({ rate, volume })
+            res.statusCode = 200
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({
+              ok: true,
+              settings: {
+                voice,
+                voiceEn,
+                rate,
+                volume,
+                autoRead: (config.reply?.mode ?? 'auto') === 'auto',
+                english: speech.english,
+              },
+            }))
+          } catch {
+            res.statusCode = 400
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ ok: false, error: 'invalid json' }))
+          }
+        })
+      },
+    }),
+  )
+
   const configHandler = (_req: unknown, res: ServerResponse): void => {
     res.statusCode = 200
     res.setHeader('content-type', 'application/json')
@@ -299,6 +378,10 @@ export function apply(ctx: Context, config: Config): void {
       asr: config.asr,
       reply: config.reply ?? { mode: 'auto' },
       speech: { ...speech },
+      voice: config.voice,
+      voiceEn: config.voiceEn,
+      rate: config.rate,
+      volume: config.volume,
       basePath: base,
     }))
   }

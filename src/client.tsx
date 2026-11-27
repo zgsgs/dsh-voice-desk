@@ -59,10 +59,138 @@ interface HostConfig {
   }
   /** auto: every reply is spoken; manual: only the per-message play icon. */
   reply?: { mode: 'auto' | 'manual' }
+  speech?: { english?: 'read' | 'skip' }
+  voice?: string
+  voiceEn?: string
+  rate?: number
+  volume?: number
   basePath: string
 }
 
 let cachedConfig: HostConfig | null = null
+
+/* --- runtime speech settings ------------------------------------------------
+ * Voice, rate, volume, auto-read and English skipping are host runtime
+ * settings; the browser keeps a copy so a host restart can be re-synced on
+ * the next connection without touching the host's profile file.
+ */
+export interface SpeechSettings {
+  voice: string
+  voiceEn: string
+  rate: number
+  volume: number
+  autoRead: boolean
+  english: 'read' | 'skip'
+}
+export const DEFAULT_SPEECH: SpeechSettings = {
+  voice: 'zh-CN-XiaoxiaoNeural',
+  voiceEn: 'en-US-AriaNeural',
+  rate: 1,
+  volume: 100,
+  autoRead: true,
+  english: 'read',
+}
+const SPEECH_KEY = 'dsh-voice:speech'
+let speechOverride: SpeechSettings | null = null
+const speechListeners = new Set<() => void>()
+
+function clampSpeech(
+  patch: Partial<SpeechSettings>,
+  base: SpeechSettings = speechOverride ?? DEFAULT_SPEECH,
+): SpeechSettings {
+  return {
+    voice: typeof patch.voice === 'string' ? patch.voice : base.voice,
+    voiceEn: typeof patch.voiceEn === 'string' ? patch.voiceEn : base.voiceEn,
+    rate: typeof patch.rate === 'number'
+      ? Math.min(1.3, Math.max(0.7, patch.rate))
+      : base.rate,
+    volume: typeof patch.volume === 'number'
+      ? Math.min(100, Math.max(30, Math.round(patch.volume)))
+      : base.volume,
+    autoRead: typeof patch.autoRead === 'boolean' ? patch.autoRead : base.autoRead,
+    english: patch.english === 'skip' || patch.english === 'read' ? patch.english : base.english,
+  }
+}
+
+export function speechSettings(): SpeechSettings {
+  if (speechOverride !== null) return speechOverride
+  try {
+    const raw = localStorage.getItem(SPEECH_KEY)
+    if (raw !== null) {
+      const parsed = JSON.parse(raw) as Partial<SpeechSettings>
+      speechOverride = clampSpeech(parsed, DEFAULT_SPEECH)
+      return speechOverride
+    }
+  } catch {
+    // Corrupt JSON / storage disabled: fall through to the defaults.
+  }
+  return { ...DEFAULT_SPEECH }
+}
+
+export function hasSavedSpeech(): boolean {
+  try { return localStorage.getItem(SPEECH_KEY) !== null } catch { return false }
+}
+
+export function setSpeechSetting(patch: Partial<SpeechSettings>): void {
+  speechOverride = clampSpeech(patch)
+  try { localStorage.setItem(SPEECH_KEY, JSON.stringify(speechOverride)) } catch { /* storage off */ }
+  for (const fn of speechListeners) fn()
+  scheduleSpeechPush()
+}
+
+export function subscribeSpeech(fn: () => void): () => void {
+  speechListeners.add(fn)
+  return () => speechListeners.delete(fn)
+}
+
+export function __resetSpeechCache(): void {
+  speechOverride = null
+  if (speechPushTimer !== null) {
+    clearTimeout(speechPushTimer)
+    speechPushTimer = null
+  }
+  for (const fn of speechListeners) fn()
+}
+
+/** Host /config values -> settings shape; missing fields keep defaults. */
+export function speechFromHost(c: HostConfig): SpeechSettings {
+  return clampSpeech({
+    voice: c.voice,
+    voiceEn: c.voiceEn,
+    rate: c.rate,
+    volume: c.volume,
+    autoRead: c.reply?.mode !== 'manual',
+    english: c.speech?.english,
+  })
+}
+
+let speechPushTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Debounced push: sliders fire many changes, one POST is enough. */
+function scheduleSpeechPush(): void {
+  if (speechPushTimer !== null) clearTimeout(speechPushTimer)
+  speechPushTimer = setTimeout(() => {
+    speechPushTimer = null
+    if (!hasSavedSpeech()) return
+    const body = speechSettings()
+    void fetch(apiUrl('/settings'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => undefined)
+  }, 250)
+}
+
+/** On connect, replay browser-saved settings onto a freshly started host. */
+export function syncSavedSpeechSettings(): void {
+  if (!hasSavedSpeech()) return
+  const body = speechSettings()
+  void fetch(apiUrl('/settings'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  }).catch(() => undefined)
+}
 
 /* --- composer shortcuts ---------------------------------------------------
  * Two gestures, both rebindable in the settings tab. Kept in localStorage
@@ -533,6 +661,7 @@ function createAudioEngine(): VoicePanelActions {
     // must not leave the page listening on the default path forever.
     void loadConfig()
       .then(() => {
+        syncSavedSpeechSettings()
         if (source !== null) return
         source = new EventSource(apiUrl('/stream'))
         source.onopen = () => setState({ connected: true })
@@ -625,8 +754,11 @@ interface ReplayProps extends ReplayInjected {
 export function VoiceSettings(): React.ReactElement {
   const [keys, setKeysState] = useState<ShortcutSettings>(() => shortcutSettings())
   const [highlight, setHighlightState] = useState<HighlightSettings>(() => highlightSettings())
+  const [speech, setSpeechState] = useState<SpeechSettings>(() => speechSettings())
   const [capturing, setCapturing] = useState<keyof ShortcutSettings | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
+  const [speechError, setSpeechError] = useState<string | null>(null)
+  const [hadSavedSpeech] = useState(() => hasSavedSpeech())
   useEffect(() => {
     const sync = (): void => setKeysState(shortcutSettings())
     sync()
@@ -640,6 +772,23 @@ export function VoiceSettings(): React.ReactElement {
     sync()
     return subscribeHighlight(sync)
   }, [])
+  useEffect(() => {
+    const sync = (): void => setSpeechState(speechSettings())
+    sync()
+    return subscribeSpeech(sync)
+  }, [])
+  useEffect(() => {
+    if (hadSavedSpeech) return
+    let cancelled = false
+    loadConfig()
+      .then((c) => {
+        if (!cancelled) setSpeechState(speechFromHost(c))
+      })
+      .catch(() => {
+        if (!cancelled) setSpeechError('无法读取宿主朗读设置，当前使用本地默认值')
+      })
+    return () => { cancelled = true }
+  }, [hadSavedSpeech])
 
   // Capture the next physical key while a row is armed. Capture phase keeps
   // the composer's own shortcut listener from seeing this key first.
@@ -668,6 +817,10 @@ export function VoiceSettings(): React.ReactElement {
       return
     }
     setKeyError(null)
+  }
+  const updateSpeech = (patch: Partial<SpeechSettings>): void => {
+    setSpeechSetting(patch)
+    setSpeechError(null)
   }
   return (
     <section className="dshv-settings" aria-label="语音回复">
@@ -733,6 +886,91 @@ export function VoiceSettings(): React.ReactElement {
           />
           <span className="dshv-highlight-value">{highlight.opacity}%</span>
           <button type="button" className="dshv-opt" onClick={() => resetHighlight()}>默认</button>
+        </div>
+      </div>
+      <div className="dshv-setting dshv-setting-speech">
+        <div className="dshv-setting-copy">
+          <div className="dshv-setting-label">朗读音色与节奏</div>
+          <div className="dshv-setting-hint">
+            中文、英文各用一个音色；语速与音量立即作用于下一句。设置保存在本地，重连宿主后自动同步。
+          </div>
+          {speechError === null ? null : <div className="dshv-setting-error" role="alert">{speechError}</div>}
+        </div>
+        <div className="dshv-speech-controls">
+          <label className="dshv-speech-row">
+            <span>中文音色</span>
+            <select
+              className="dshv-speech-select"
+              aria-label="中文音色"
+              value={speech.voice}
+              onChange={(e) => updateSpeech({ voice: e.target.value })}
+            >
+              <option value="zh-CN-XiaoxiaoNeural">晓晓 · 女声</option>
+              <option value="zh-CN-YunxiNeural">云希 · 男声</option>
+              <option value="zh-CN-XiaoyiNeural">晓伊 · 女声</option>
+              <option value="zh-CN-YunjianNeural">云健 · 男声</option>
+            </select>
+          </label>
+          <label className="dshv-speech-row">
+            <span>英文音色</span>
+            <select
+              className="dshv-speech-select"
+              aria-label="英文音色"
+              value={speech.voiceEn}
+              onChange={(e) => updateSpeech({ voiceEn: e.target.value })}
+            >
+              <option value="en-US-AriaNeural">Aria · 女声</option>
+              <option value="en-US-JennyNeural">Jenny · 女声</option>
+              <option value="en-US-GuyNeural">Guy · 男声</option>
+              <option value="en-US-DavisNeural">Davis · 男声</option>
+            </select>
+          </label>
+          <label className="dshv-speech-row">
+            <span>语速</span>
+            <input
+              className="dshv-speech-range"
+              type="range"
+              min={0.7}
+              max={1.3}
+              step={0.05}
+              aria-label="语速"
+              value={speech.rate}
+              onChange={(e) => updateSpeech({ rate: Number(e.target.value) })}
+            />
+            <span className="dshv-speech-value">{speech.rate.toFixed(2)}×</span>
+          </label>
+          <label className="dshv-speech-row">
+            <span>音量</span>
+            <input
+              className="dshv-speech-range"
+              type="range"
+              min={30}
+              max={100}
+              step={5}
+              aria-label="音量"
+              value={speech.volume}
+              onChange={(e) => updateSpeech({ volume: Number(e.target.value) })}
+            />
+            <span className="dshv-speech-value">{speech.volume}%</span>
+          </label>
+          <div className="dshv-speech-row dshv-speech-toggles">
+            <span>新回复</span>
+            <div className="dshv-opts">
+              <button type="button" className="dshv-opt" data-active={speech.autoRead ? 'true' : undefined}
+                onClick={() => updateSpeech({ autoRead: true })}>自动朗读</button>
+              <button type="button" className="dshv-opt" data-active={speech.autoRead ? undefined : 'true'}
+                onClick={() => updateSpeech({ autoRead: false })}>手动播放</button>
+            </div>
+          </div>
+          <div className="dshv-speech-row dshv-speech-toggles">
+            <span>英文内容</span>
+            <div className="dshv-opts">
+              <button type="button" className="dshv-opt" data-active={speech.english === 'read' ? 'true' : undefined}
+                onClick={() => updateSpeech({ english: 'read' })}>按原文朗读</button>
+              <button type="button" className="dshv-opt" data-active={speech.english === 'skip' ? 'true' : undefined}
+                onClick={() => updateSpeech({ english: 'skip' })}>跳过英文</button>
+            </div>
+          </div>
         </div>
       </div>
       </div>
@@ -947,7 +1185,25 @@ const UI_CSS = `
   box-shadow: 0 1px 2px rgba(0,0,0,.12);
   font-weight: 500;
 }
-.dshv-setting-keys, .dshv-setting-highlight { display: block }
+.dshv-setting-keys, .dshv-setting-highlight, .dshv-setting-speech { display: block }
+.dshv-speech-controls {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px;
+  margin-top: 10px;
+}
+.dshv-speech-row { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.dshv-speech-row > span:first-child { width: 60px; flex: none; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8b949e) }
+.dshv-speech-select {
+  min-width: 0; flex: 1; height: 28px; padding: 0 6px; box-sizing: border-box;
+  border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));
+  border-radius: 6px; background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08));
+  color: var(--dsw-alias-label-primary, #24292f); font: inherit; font-size: 12px;
+}
+.dshv-speech-range { flex: 1; min-width: 40px; accent-color: var(--dsw-alias-state-business-primary, #4d6bfe) }
+.dshv-speech-value { min-width: 42px; text-align: right; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8b949e); font-variant-numeric: tabular-nums }
+.dshv-speech-toggles { grid-column: 1 / -1 }
+@media (max-width: 620px) {
+  .dshv-speech-controls { grid-template-columns: 1fr }
+}
 .dshv-setting-copy { min-width: 0; flex: none }
 .dshv-highlight-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap }
 .dshv-highlight-color {

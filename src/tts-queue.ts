@@ -127,9 +127,9 @@ interface Engine {
 export class TtsQueue {
   private readonly queues = new Map<string, SessionQueue>()
   private readonly listeners = new Set<FrameListener>()
-  private readonly voices: Record<SpeechLang, string>
+  private voices: Record<SpeechLang, string>
   private readonly engines = new Map<SpeechLang, Engine>()
-  private readonly prosody?: ProsodyOptions
+  private prosody: ProsodyOptions
   /** LRU-ish cache of synthesized MP3s, keyed by language + text. */
   private readonly cache = new Map<string, Buffer>()
   private cacheBytes = 0
@@ -139,7 +139,7 @@ export class TtsQueue {
       zh: options.voice ?? 'zh-CN-XiaoxiaoNeural',
       en: options.voiceEn ?? 'en-US-AriaNeural',
     }
-    this.prosody = options.prosody
+    this.prosody = { rate: 1, volume: 100, ...options.prosody }
   }
 
   private engineFor(lang: SpeechLang): Engine {
@@ -168,7 +168,8 @@ export class TtsQueue {
   }
 
   private cacheKey(item: QueuedSentence): string {
-    return `${item.lang}\u0000${item.text}`
+    const voice = this.voices[item.lang]
+    return `${item.lang}\u0000${voice}\u0000${this.prosody.rate}\u0000${this.prosody.volume}\u0000${item.text}`
   }
 
   private remember(key: string, audio: Buffer): void {
@@ -209,6 +210,31 @@ export class TtsQueue {
         // listener errors must not kill the pump
       }
     }
+  }
+
+  /** Switch voices; old sockets are closed and the audio cache is dropped. */
+  updateVoices(voice: string, voiceEn: string): void {
+    if (voice === this.voices.zh && voiceEn === this.voices.en) return
+    this.voices = { zh: voice, en: voiceEn }
+    for (const engine of this.engines.values()) {
+      engine.ready = null
+      void engine.tts.close().catch(() => undefined)
+    }
+    this.engines.clear()
+    this.clearCache()
+  }
+
+  /** Change rate / volume; cached audio is no longer valid. */
+  updateProsody(patch: { rate?: number; volume?: number }): void {
+    const next = { ...this.prosody, ...patch }
+    if (next.rate === this.prosody.rate && next.volume === this.prosody.volume) return
+    this.prosody = next
+    this.clearCache()
+  }
+
+  private clearCache(): void {
+    this.cache.clear()
+    this.cacheBytes = 0
   }
 
   /** Open the Edge TTS socket before the first sentence needs it. */
@@ -327,7 +353,7 @@ export class TtsQueue {
         q.failures = 0
         q.pending.shift()
         try {
-          const { audioStream } = await this.engineFor(item.lang).tts.toStream(item.text)
+          const { audioStream } = await this.engineFor(item.lang).tts.toStream(item.text, this.prosody)
           const chunks: Buffer[] = []
           for await (const chunk of audioStream) {
             chunks.push(chunk as Buffer)

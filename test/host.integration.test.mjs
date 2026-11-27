@@ -53,6 +53,7 @@ console.log('routes:', kinds.join(', '))
 if (!routes.some((r) => r.path === '/dsh-voice-api/stream')) throw new Error('SSE route missing')
 if (!routes.some((r) => r.path === '/dsh-voice-api/cancel')) throw new Error('cancel route missing')
 if (!routes.some((r) => r.path === '/dsh-voice-api/config')) throw new Error('config route missing')
+if (!routes.some((r) => r.path === '/dsh-voice-api/settings')) throw new Error('settings route missing')
 // SenseVoice migration: host-side recognition + cache-through model proxy
 if (!routes.some((r) => r.path === '/dsh-voice-api/asr')) throw new Error('asr route missing')
 if (!routes.some((r) => r.path === '/dsh-voice-api/hf' && r.kind === 'prefix')) {
@@ -104,6 +105,40 @@ console.log('  ok  routes registered')
   }
   console.log('  ok  /config returns asr:', parsed.asr.model, '| host:', parsed.asr.modelHost)
   console.log('  ok  /config exposes the press-to-talk hotkey:', parsed.asr.hotkey)
+}
+
+// /settings applies voice/rate/volume/auto/english at runtime.
+{
+  const route = routes.find((r) => r.path === '/dsh-voice-api/settings')
+  const handlers = {}
+  const req = { on(ev, fn) { handlers[ev] = fn; return req } }
+  let status = 0
+  let body = ''
+  const res = {
+    set statusCode(v) { status = v },
+    get statusCode() { return status },
+    setHeader() {},
+    end(s) { body = s ?? '' },
+  }
+  route.handler(req, res)
+  handlers.data(JSON.stringify({
+    voice: 'zh-CN-YunxiNeural',
+    voiceEn: 'en-US-JennyNeural',
+    rate: 1.2,
+    volume: 80,
+    autoRead: false,
+    english: 'skip',
+  }))
+  handlers.end()
+  if (status !== 200) throw new Error(`settings status ${status}`)
+  const parsed = JSON.parse(body)
+  if (!parsed.ok || parsed.settings.rate !== 1.2 || parsed.settings.autoRead !== false) {
+    throw new Error('settings response wrong: ' + body)
+  }
+  console.log('  ok  /settings applies runtime voice settings')
+  // Later tap tests expect auto playback; the settings call above switched
+  // the runtime to manual on purpose.
+  config.reply = { mode: 'auto' }
 }
 
 // A custom basePath must still expose /config on the fixed bootstrap path,
