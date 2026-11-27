@@ -24,6 +24,7 @@ describe('assistantText', () => {
       { type: 'image', alt: '2026 年销量趋势图' },
       { type: 'image', alt: 'chart' },
       { type: 'chart', caption: '图表说明：下半年回升。' },
-    ])).toBe('前面\n2026 年销量趋势图\n图表说明：下半年回升。')
+      { type: 'table', caption: '表格说明：31 版延迟最低。' },
+    ])).toBe('前面\n2026 年销量趋势图\n图表说明：下半年回升。\n表格说明：31 版延迟最低。')
   })
 })

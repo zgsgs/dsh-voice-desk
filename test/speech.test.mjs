@@ -1,5 +1,5 @@
 // Speech shaping unit test: Markdown cleanup + long-reply compression.
-import { cleanForSpeech, speechForReply, tableToSpeech } from '../lib/speech.js'
+import { cleanForSpeech, SpeechStreamShaper, speechForReply, tableToSpeech } from '../lib/speech.js'
 
 let failures = 0
 function assert(cond, label, extra) {
@@ -167,6 +167,31 @@ function assert(cond, label, extra) {
 {
   const out = speechForReply('Hi there, this is English.', { mode: 'stream', english: 'read' })
   assert(out.includes('English'), 'english kept when configured', out)
+}
+
+// 15. streaming shaper keeps a caption split across deltas, drops table rows
+{
+  const raw = '先看趋势。\n![2026 年销量趋势](chart.png "销量趋势：下半年回升")\n表格说明：这张表对比 2021 和 2023 年销量。\n| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n| 2023 | 300 |\n末尾。'
+  const shaper = new SpeechStreamShaper()
+  let shaped = ''
+  // Feed in small pieces: the image and table lines must survive arbitrary
+  // token boundaries, exactly like the SSE stream.
+  for (let i = 0; i < raw.length; i += 3) shaped += shaper.feed(raw.slice(i, i + 3))
+  shaped += shaper.flush()
+  assert(shaped.includes('销量趋势：下半年回升'), 'stream image caption kept', shaped)
+  assert(!shaped.includes('chart.png') && !shaped.includes('!['), 'stream image markup gone', shaped)
+  assert(shaped.includes('表格说明：这张表对比'), 'stream table caption kept', shaped)
+  assert(!shaped.includes('| 2021 |') && !shaped.includes('| --- |'), 'stream table rows skipped', shaped)
+  assert(shaped.includes('末尾'), 'stream text after table kept', shaped)
+}
+
+// 15b. a hidden caption before a table suppresses the visible caption after it
+{
+  const shaper = new SpeechStreamShaper()
+  const shaped = shaper.feed('<!-- dshv: 这张表说明。 -->\n| 年份 | 销量 |\n| --- | --- |\n| 2021 | 120 |\n表格说明：不该重复。\n后面。\n') + shaper.flush()
+  assert(shaped.includes('这张表说明。'), 'hidden table caption read', shaped)
+  assert(!shaped.includes('不该重复'), 'post-table duplicate caption suppressed', shaped)
+  assert(shaped.includes('后面'), 'text after table kept', shaped)
 }
 
 if (failures > 0) {

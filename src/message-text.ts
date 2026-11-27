@@ -1,9 +1,9 @@
 import { imageCaption } from './speech.ts'
 
 /** Blocks that render a visual; their caption is the only speakable text. */
-const VISUAL_BLOCK = new Set(['image', 'chart', 'diagram', 'figure'])
+const VISUAL_BLOCK = new Set(['image', 'chart', 'diagram', 'figure', 'table'])
 
-function visualCaption(block: any): string {
+export function visualCaption(block: any): string {
   const type = block.kind === undefined ? block.type : block.kind
   if (!VISUAL_BLOCK.has(type)) return ''
   const raw = block.caption ?? block.alt ?? block.title

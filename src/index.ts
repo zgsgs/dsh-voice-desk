@@ -30,7 +30,8 @@ const { createOfflineRecognizer } = sherpa_onnx as unknown as {
 
 import { SentenceSegmenter, splitSentences } from './segmenter.ts'
 import { TtsQueue, type VoiceFrame } from './tts-queue.ts'
-import { speechForReply, type SpeechOptions } from './speech.ts'
+import { visualCaption } from './message-text.ts'
+import { speechForReply, SpeechStreamShaper, type SpeechOptions } from './speech.ts'
 
 /**
  * dsh-voice host half: llm/stream tap -> sentence segmentation -> TTS queue
@@ -741,7 +742,7 @@ function forwardedVia(options: GenerateOptions): string | undefined {
   return typeof via === 'string' && via.length > 0 ? via : undefined
 }
 
-async function* tapStream(
+export async function* tapStream(
   sessionId: string,
   inner: AsyncIterable<StreamChunk>,
   queue: TtsQueue,
@@ -750,7 +751,7 @@ async function* tapStream(
   // Always stream the cleaned full reply sentence by sentence. There is no
   // summary branch: summary generation/reading belongs to a separate plugin.
   const segmenter = new SentenceSegmenter()
-  let flushed = false
+  const shaper = new SpeechStreamShaper()
   let completed = false
   let finishReason: unknown = null
   // Deltas still go through the speech cleaner: reading raw text aloud would
@@ -759,15 +760,32 @@ async function* tapStream(
     const t = speechForReply(piece, speech).trim()
     if (t) queue.enqueue(sessionId, t)
   }
-  const flushOnce = (): void => {
-    if (flushed) return
-    flushed = true
+  /** Finish the current line/sentence at a block boundary, in order. */
+  const flushText = (): void => {
+    const tail = shaper.flush()
+    if (tail) for (const s of segmenter.feed(tail)) speakPiece(s)
     for (const s of segmenter.flush()) speakPiece(s)
   }
   try {
     for await (const chunk of inner) {
       if (chunk.type === 'text-delta' && chunk.text) {
-        for (const s of segmenter.feed(chunk.text)) speakPiece(s)
+        for (const s of segmenter.feed(shaper.feed(chunk.text))) speakPiece(s)
+      }
+      if (chunk.type === 'block-end') {
+        const blockType = (chunk.block as { type?: string; kind?: string }).type
+          ?? (chunk.block as { kind?: string }).kind
+        if (blockType === 'text') {
+          flushText()
+        } else {
+          // A visual block is never read itself; its authored caption is the
+          // only speech. Flush preceding text first so auto playback and a
+          // manual replay speak the same sequence.
+          const caption = visualCaption(chunk.block)
+          if (caption) {
+            flushText()
+            speakPiece(caption)
+          }
+        }
       }
       if (chunk.type === 'finish') finishReason = chunk.reason
       yield chunk
@@ -782,6 +800,6 @@ async function* tapStream(
       finishReason !== null &&
       typeof finishReason === 'object' &&
       (finishReason as { kind?: unknown }).kind === 'aborted'
-    if (completed && !aborted) flushOnce()
+    if (completed && !aborted) flushText()
   }
 }

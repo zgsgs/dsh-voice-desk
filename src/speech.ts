@@ -2,10 +2,10 @@
  * Speech shaping: turn assistant Markdown into something that sounds right
  * when read aloud.
  *
- * `cleanForSpeech`: deterministic Markdown -> spoken plain text. Tables are
- * converted into a sentence about the column that matters (highest value),
- * because reading pipe rows aloud is unlistenable. The voice plugin always
- * speaks the cleaned full reply; summarising is a separate plugin's job.
+ * `cleanForSpeech`: deterministic Markdown -> spoken plain text. Tables,
+ * images and chart fences are never read themselves; their authored caption
+ * is the only speech. `SpeechStreamShaper` applies the same rule to token
+ * deltas, so first playback and manual replay speak the same text.
  */
 
 export interface SpeechOptions {
@@ -331,6 +331,94 @@ export function cleanForSpeech(raw: string): string {
     .replace(/^[\s，。！？；：、,.!?;:]+/, '')
     .trim()
 }
+/**
+ * Streaming variant of `cleanForSpeech`: hold only an unfinished visual
+ * construct (image/table/comment) until it closes, so token-split markup is
+ * still recognised. Ordinary prose passes through immediately to keep first
+ * sentence latency and aborted-turn behaviour.
+ *
+ * The sentence segmenter calls `plainText` on every delta and would otherwise
+ * drop an image's alt/title before the cleaner ever sees it. This shaper runs
+ * first, converts visuals to their caption and drops table rows; the segmenter
+ * still handles fences and sentence splitting.
+ */
+export class SpeechStreamShaper {
+  private buffer = ''
+  private inTable = false
+  private afterTable = false
+  private captionBeforeTable = false
+  private lastLineWasCaption = false
+
+  feed(chunk: string): string {
+    this.buffer += chunk
+    const lines = this.buffer.split('\n')
+    this.buffer = lines.pop() ?? ''
+    let out = ''
+    for (const line of lines) out += `${this.shape(line)}\n`
+    // Plain prose can leave immediately: holding the whole line would add a
+    // full sentence's latency and, on an aborted turn, lose the first sentence
+    // entirely. Only hold while a visual construct may still be incomplete.
+    if (this.buffer && !this.hold(this.buffer)) {
+      out += this.shape(this.buffer)
+      this.buffer = ''
+    }
+    return out
+  }
+
+  /** Is this partial line inside an unfinished image/table/comment? */
+  private hold(line: string): boolean {
+    if (/^\s*\|/u.test(line)) return true
+    const image = line.lastIndexOf('![')
+    if (image >= 0 && !/^!\[[^\]]*\]\([^)]*\)/u.test(line.slice(image))) return true
+    if (/<img\b[^>]*$/iu.test(line)) return true
+    const comment = line.lastIndexOf('<!--')
+    if (comment >= 0 && line.indexOf('-->', comment) < 0) return true
+    return false
+  }
+
+  flush(): string {
+    if (!this.buffer) return ''
+    const line = this.buffer
+    this.buffer = ''
+    return this.shape(line)
+  }
+
+  private shape(line: string): string {
+    if (TABLE_ROW.test(line)) {
+      if (!this.inTable) {
+        this.inTable = true
+        this.captionBeforeTable = this.lastLineWasCaption
+      }
+      this.lastLineWasCaption = false
+      return ''
+    }
+    if (this.inTable) {
+      this.inTable = false
+      this.afterTable = true
+    }
+    if (this.afterTable) {
+      // A blank line does not end the table's caption window.
+      if (!line.trim()) return line
+      this.afterTable = false
+      if (this.captionBeforeTable && captionLine(line) !== null) {
+        this.captionBeforeTable = false
+        this.lastLineWasCaption = true
+        return ''
+      }
+      this.captionBeforeTable = false
+    }
+
+    const hidden = dshvComment(line)
+    if (hidden !== null) {
+      this.lastLineWasCaption = true
+      return hidden
+    }
+    const isCaption = captionLine(line) !== null
+    if (line.trim() !== '') this.lastLineWasCaption = isCaption
+    return stripInline(line)
+  }
+}
+
 const CJK_RE = /[\u4e00-\u9fff]/gu
 
 /** A sentence that carries Latin letters but no Chinese: speakable? No. */
