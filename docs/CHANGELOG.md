@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- **同一轮回复被朗读两次**：真实 DSH 下同一 `sessionId` 会收到两条相同的 `ctx.llm.stream`（同一轮、同一 `messages`、同文本），`TtsQueue` 因此 `enqueue` 两次，SSE 出现 `seq 0/1` 两帧。消费端以 VoiceBrief 的 `sourceHash` 作为幂等键：同一 session 5 秒内相同 `brief:<hash>` 只入队一次；不同 hash 或超过窗口仍正常朗读。手动 `/speak` 不传该键，重播不受影响。
+- **同一轮回复被朗读两次**：真实 DSH 下同一 `sessionId` 会收到两条相同的 `ctx.llm.stream`（同一轮、同一 `messages`、同文本），`TtsQueue` 因此 `enqueue` 两次，SSE 出现 `seq 0/1` 两帧。tap 层按 `sessionId + messages.length + 末条消息 id` 识别同一轮，2 秒内只朗读第一条，第二条仍完整透传给 agent；brief 模式再以 VoiceBrief `sourceHash` 作为第二道幂等键，同 session 5 秒内相同 `brief:<hash>` 只入队一次。不同末条 id、不同 hash、超过窗口、手动 `/speak` 重播均不受影响。
 
 ### Added
 
