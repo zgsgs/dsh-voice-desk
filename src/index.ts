@@ -236,6 +236,9 @@ export function apply(ctx: Context, config: Config): void {
    * must pass through untouched — see the `via` guard below.
    */
   const tappedOptions = new WeakSet<GenerateOptions>()
+  /** Last request identity per session; twin dispatches of one turn land here. */
+  const recentRequests = new Map<string, { key: string; at: number }>()
+  const REQUEST_DEDUPE_MS = 2_000
   ctx.on('llm/stream', (options: GenerateOptions, next): AsyncIterable<StreamChunk> => {
     const sessionId = options.sessionId
     if (!config.enabled || sessionId === undefined) return next()
@@ -245,6 +248,13 @@ export function apply(ctx: Context, config: Config): void {
     // A wrapper route re-dispatches the request with its own id in `via`;
     // that inner hop repeats the reply the outer hop already speaks.
     if (forwardedVia(options) !== undefined) return next()
+    const requestKey = requestTapKey(options)
+    if (requestKey !== undefined) {
+      const now = Date.now()
+      const previous = recentRequests.get(sessionId)
+      if (previous && previous.key === requestKey && now - previous.at < REQUEST_DEDUPE_MS) return next()
+      recentRequests.set(sessionId, { key: requestKey, at: now })
+    }
     if (tappedOptions.has(options)) return next()
     tappedOptions.add(options)
     // Manual reply mode: the host stays silent; the client replays a chosen
@@ -803,6 +813,24 @@ function serveLocal(
 function forwardedVia(options: GenerateOptions): string | undefined {
   const via = (options as { via?: unknown }).via
   return typeof via === 'string' && via.length > 0 ? via : undefined
+}
+
+/**
+ * Identity of one agent request, independent of the options object instance.
+ *
+ * DSH can dispatch the same turn twice (checkpoint retry / mirror stream),
+ * producing two options objects with identical `messages`. The last message
+ * id distinguishes that duplicate from a genuinely new user turn, whose last
+ * message is a fresh id. Only ids are compared: hashing the whole history on
+ * every stream would cost more than the duplicate audio it saves.
+ */
+function requestTapKey(options: GenerateOptions): string | undefined {
+  const messages = (options as { messages?: Array<{ id?: unknown; role?: unknown }> }).messages
+  if (!Array.isArray(messages) || messages.length === 0) return undefined
+  const last = messages[messages.length - 1]
+  const id = last?.id
+  if (typeof id !== 'string' || id.length === 0) return undefined
+  return `${messages.length}:${id}:${typeof last?.role === 'string' ? last.role : ''}`
 }
 
 /**

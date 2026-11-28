@@ -97,5 +97,22 @@ spoken.length = 0
 await drain(tap({ sessionId: 'sess-wrap', purpose: 'session-title' }, () => streamOf('标题。'))())
 assert(spoken.length === 0, `purpose calls are not spoken (${JSON.stringify(spoken)})`)
 
+// 5. DSH twin dispatch: two options objects carrying the same last message id
+//    are one turn; only the first may speak, but both streams still pass.
+spoken.length = 0
+let secondConsumed = 0
+const twin = () => ({ sessionId: 'sess-twin', messages: [{ id: 'u-1', role: 'user' }, { id: 'a-1', role: 'assistant' }] })
+await drain(tap(twin(), () => streamOf('同一轮。')()))
+await drain(tap(twin(), () => (async function* () {
+  for await (const chunk of streamOf('同一轮。')()) { secondConsumed++; yield chunk }
+})()))
+assert(spoken.filter((t) => t === '同一轮。').length === 1, `twin dispatch speaks once (${JSON.stringify(spoken)})`)
+assert(secondConsumed === 2, `twin stream still reaches the agent (${secondConsumed} chunks)`)
+
+// 6. A new user message id is a new turn even when the text repeats.
+spoken.length = 0
+await drain(tap({ sessionId: 'sess-twin', messages: [{ id: 'u-1', role: 'user' }, { id: 'a-1', role: 'assistant' }, { id: 'u-2', role: 'user' }] }, () => streamOf('同一轮。')()))
+assert(spoken.includes('同一轮。'), `a fresh last message id speaks again (${JSON.stringify(spoken)})`)
+
 console.log(failures === 0 ? '\nALL DUPLICATE-TAP TESTS PASSED' : `\n${failures} TEST(S) FAILED`)
 process.exit(failures === 0 ? 0 : 1)
