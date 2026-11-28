@@ -15,7 +15,8 @@
  * silences the assistant instead of letting the current sentence leak out.
  */
 
-import { MsEdgeTTS, OUTPUT_FORMAT, type ProsodyOptions } from 'msedge-tts'
+import type { ProsodyOptions } from 'msedge-tts'
+import { EdgeTtsProvider, type TtsProvider } from './tts-provider.js'
 
 export interface VoiceFrame {
   sessionId: string
@@ -123,54 +124,78 @@ interface SessionQueue {
   retry: ReturnType<typeof setTimeout> | null
 }
 
-interface Engine {
-  tts: MsEdgeTTS
-  ready: Promise<void> | null
-}
-
 export class TtsQueue {
   private readonly queues = new Map<string, SessionQueue>()
   /** Last whole-reply key spoken per session, for duplicate-stream damping. */
   private readonly recentSpeech = new Map<string, { key: string; at: number }>()
   private readonly listeners = new Set<FrameListener>()
   private voices: Record<SpeechLang, string>
-  private readonly engines = new Map<SpeechLang, Engine>()
+  /** Primary first; later entries are fallbacks (Edge -> paid/local, etc.). */
+  private readonly providers: TtsProvider[]
+  /** One voice for both scripts: no per-run socket or voice switch. */
+  private readonly singleVoice: boolean
+  /** Voice sent to a custom provider; empty falls back to the Edge voice. */
+  private providerVoice: string
   private prosody: ProsodyOptions
   /** LRU-ish cache of synthesized MP3s, keyed by language + text. */
   private readonly cache = new Map<string, Buffer>()
   private cacheBytes = 0
 
-  constructor(options: { voice?: string; voiceEn?: string; prosody?: ProsodyOptions } = {}) {
+  constructor(options: {
+    voice?: string
+    voiceEn?: string
+    prosody?: ProsodyOptions
+    singleVoice?: boolean
+    provider?: TtsProvider | TtsProvider[]
+    providerVoice?: string
+  } = {}) {
     this.voices = {
       zh: options.voice ?? 'zh-CN-XiaoxiaoNeural',
       en: options.voiceEn ?? 'en-US-AriaNeural',
     }
+    this.singleVoice = options.singleVoice !== false
     this.prosody = { rate: 1, volume: 100, ...options.prosody }
+    this.providerVoice = options.providerVoice?.trim() ?? ''
+    this.providers = Array.isArray(options.provider)
+      ? options.provider
+      : options.provider
+        ? [options.provider]
+        : [new EdgeTtsProvider()]
   }
 
-  private engineFor(lang: SpeechLang): Engine {
-    let engine = this.engines.get(lang)
-    if (!engine) {
-      engine = { tts: new MsEdgeTTS(), ready: null }
-      this.engines.set(lang, engine)
+  private voiceFor(item: QueuedSentence): string {
+    if (this.providerVoice) return this.providerVoice
+    return this.singleVoice ? this.voices.zh : this.voices[item.lang]
+  }
+
+  /** Runtime provider voice change; Edge voices keep their own slot. */
+  updateProviderVoice(voice: string): void {
+    const next = voice.trim()
+    if (next === this.providerVoice) return
+    this.providerVoice = next
+    this.clearCache()
+  }
+
+  /**
+   * Try the primary provider, then each fallback. Edge is free but has no SLA;
+   * one 429 must not silence the whole reply when a paid/local backend is set.
+   */
+  private async synthesize(item: QueuedSentence): Promise<Buffer> {
+    let last: unknown = new Error('no TTS provider configured')
+    for (const provider of this.providers) {
+      try {
+        return await provider.synthesize({
+          text: item.text,
+          voice: this.voiceFor(item),
+          prosody: this.prosody,
+        })
+      } catch (e) {
+        last = e
+        // eslint-disable-next-line no-console
+        console.warn(`[dsh-voice] ${provider.id} synthesis failed: ${String(e)}`)
+      }
     }
-    return engine
-  }
-
-  /** Initialize one voice's Edge TTS WebSocket once (re-runnable after close). */
-  private async ensureReady(lang: SpeechLang): Promise<void> {
-    const engine = this.engineFor(lang)
-    if (engine.ready) return engine.ready
-    engine.ready = engine.tts
-      .setMetadata(this.voices[lang], OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
-        wordBoundaryEnabled: false,
-        sentenceBoundaryEnabled: false,
-      })
-      .catch((e) => {
-        engine.ready = null
-        throw e
-      })
-    return engine.ready
+    throw last
   }
 
   private cacheKey(item: QueuedSentence): string {
@@ -220,13 +245,24 @@ export class TtsQueue {
 
   /** Switch voices; old sockets are closed and the audio cache is dropped. */
   updateVoices(voice: string, voiceEn: string): void {
-    if (voice === this.voices.zh && voiceEn === this.voices.en) return
+    const voiceChanged = voice !== this.voices.zh
+    if (!voiceChanged && voiceEn === this.voices.en) return
     this.voices = { zh: voice, en: voiceEn }
-    for (const engine of this.engines.values()) {
-      engine.ready = null
-      void engine.tts.close().catch(() => undefined)
+    // In single-voice mode only the Chinese slot is ever used; changing the
+    // unused English voice must not tear down the live socket.
+    if (this.singleVoice && !voiceChanged) return
+    for (const provider of this.providers) {
+      void provider.close().catch(() => undefined)
     }
-    this.engines.clear()
+    this.clearCache()
+  }
+
+  /** Swap the backend chain (Edge <-> paid/local) without restarting DSH. */
+  updateProviders(providers: TtsProvider[]): void {
+    const previous = this.providers.slice()
+    this.providers.length = 0
+    this.providers.push(...providers)
+    for (const provider of previous) void provider.close().catch(() => undefined)
     this.clearCache()
   }
 
@@ -243,9 +279,16 @@ export class TtsQueue {
     this.cacheBytes = 0
   }
 
-  /** Open the Edge TTS socket before the first sentence needs it. */
+  /** Open the primary provider before the first sentence needs it. */
   prewarm(lang: SpeechLang = 'zh'): void {
-    void this.ensureReady(lang).catch(() => undefined)
+    const voice = this.singleVoice ? this.voices.zh : this.voices[lang]
+    for (const provider of this.providers) {
+      try {
+        provider.prewarm?.(voice, this.prosody)
+      } catch {
+        // prewarm is an optimization; a failed handshake must stay lazy.
+      }
+    }
   }
 
   subscribe(listener: FrameListener): () => void {
@@ -257,7 +300,9 @@ export class TtsQueue {
 
   /** Enqueue one sentence for a session; starts the pump if idle. */
   enqueue(sessionId: string, text: string, dedupeKey?: string): void {
-    const runs = splitByLanguage(text)
+    // One voice means one queue item per sentence: splitting by script would
+    // only alternate sockets for no audible benefit.
+    const runs = this.singleVoice ? [{ text, lang: 'zh' as SpeechLang }] : splitByLanguage(text)
     if (runs.length === 0) return
     if (dedupeKey !== undefined) {
       const now = Date.now()
@@ -359,26 +404,21 @@ export class TtsQueue {
           this.emitFrame(sessionId, q, item, cached)
           continue
         }
-        // Handshake first, without shifting: a failure keeps the sentence for
-        // the retry instead of dropping it.
-        await this.ensureReady(item.lang)
-        q.failures = 0
-        q.pending.shift()
+        // Synthesize before shifting: a provider failure keeps the sentence
+        // for the retry instead of dropping it.
         try {
-          const { audioStream } = await this.engineFor(item.lang).tts.toStream(item.text, this.prosody)
-          const chunks: Buffer[] = []
-          for await (const chunk of audioStream) {
-            chunks.push(chunk as Buffer)
-          }
-          const buf = Buffer.concat(chunks)
+          const buf = await this.synthesize(item)
+          q.failures = 0
+          q.pending.shift()
           // A valid MP3 frame starts with a sync word; drop metadata garbage.
           if (buf.length === 0 || buf[0] !== MP3_MAGIC) continue
           this.remember(key, buf)
           this.emitFrame(sessionId, q, item, buf)
         } catch (e) {
-          // One failed sentence must not stop the queue; report and continue.
           // eslint-disable-next-line no-console
-          console.warn(`[dsh-voice] synthesis failed: ${String(e)}`)
+          console.warn(`[dsh-voice] TTS unavailable: ${String(e)}`)
+          this.scheduleRetry(sessionId, q)
+          return
         }
       }
     } catch (e) {
@@ -394,9 +434,6 @@ export class TtsQueue {
 
   async close(): Promise<void> {
     for (const q of this.queues.values()) this.clearRetry(q)
-    for (const engine of this.engines.values()) {
-      await engine.tts.close()
-      engine.ready = null
-    }
+    for (const provider of this.providers) await provider.close()
   }
 }

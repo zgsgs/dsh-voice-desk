@@ -31,6 +31,7 @@ const { createOfflineRecognizer } = sherpa_onnx as unknown as {
 import { readBriefWhenReady, sourceHash } from '@zgsgs/dsh-voice-contract'
 import { SentenceSegmenter, splitSentences } from './segmenter.ts'
 import { TtsQueue, type VoiceFrame } from './tts-queue.ts'
+import { EdgeTtsProvider, OpenAiTtsProvider, type TtsProvider } from './tts-provider.ts'
 import { visualCaption } from './message-text.ts'
 import { buildVoiceBrief, cleanForSpeech, speechForReply, SpeechStreamShaper, type SpeechOptions } from './speech.ts'
 
@@ -103,10 +104,26 @@ export interface BriefRuntimeConfig {
   onMissing: 'read' | 'skip'
 }
 
+export interface TtsRuntimeConfig {
+  /** edge is the free default; openai-compatible covers paid and local servers. */
+  provider: 'edge' | 'openai-compatible'
+  baseUrl: string
+  /** Environment variable name; the key itself is never stored in config. */
+  apiKeyEnv: string
+  model: string
+  /** Empty means reuse the top-level `voice`. */
+  voice: string
+  /** Fall back to free Edge when the primary paid/local service fails. */
+  fallback: 'none' | 'edge'
+  timeoutMs: number
+}
+
 export interface Config {
   basePath: string
   voice: string
   voiceEn: string
+  /** single: one voice reads both scripts; auto: legacy zh/en split. */
+  voiceMode: 'single' | 'auto'
   /** TTS rate multiplier (1 = normal). */
   rate: number
   /** TTS volume 0-100. */
@@ -117,12 +134,14 @@ export interface Config {
   reply: { mode: 'auto' | 'manual' }
   speech: Required<SpeechOptions>
   brief: BriefRuntimeConfig
+  tts: TtsRuntimeConfig
 }
 
 export const Config: z<Config> = z.object({
   basePath: z.string().default('/dsh-voice-api'),
   voice: z.string().default('zh-CN-XiaoxiaoNeural'),
   voiceEn: z.string().default('en-US-AriaNeural'),
+  voiceMode: z.union([z.const('single'), z.const('auto')]).default('single'),
   rate: z.number().min(0.7).max(1.3).default(1),
   volume: z.number().min(30).max(100).default(100),
   enabled: z.boolean().default(true),
@@ -174,7 +193,35 @@ export const Config: z<Config> = z.object({
       onMissing: z.union([z.const('read'), z.const('skip')]).default('read'),
     })
     .default({}),
+  tts: z
+    .object({
+      provider: z.union([z.const('edge'), z.const('openai-compatible')]).default('edge'),
+      baseUrl: z.string().default(''),
+      apiKeyEnv: z.string().default('OPENAI_API_KEY'),
+      model: z.string().default('tts-1'),
+      // Empty reuses `voice`, so switching provider does not silently change
+      // the speaker the user already picked.
+      voice: z.string().default(''),
+      fallback: z.union([z.const('none'), z.const('edge')]).default('edge'),
+      timeoutMs: z.number().min(1000).max(120_000).default(30_000),
+    })
+    .default({}),
 })
+
+function buildProviders(tts: TtsRuntimeConfig): TtsProvider[] {
+  const edgeProvider = new EdgeTtsProvider()
+  const primary: TtsProvider = tts.provider === 'openai-compatible'
+    ? new OpenAiTtsProvider({
+        baseUrl: tts.baseUrl,
+        apiKey: tts.apiKeyEnv ? process.env[tts.apiKeyEnv] : undefined,
+        model: tts.model,
+        timeoutMs: tts.timeoutMs,
+      })
+    : edgeProvider
+  const providers: TtsProvider[] = [primary]
+  if (tts.fallback === 'edge' && primary.id !== 'edge') providers.push(edgeProvider)
+  return providers
+}
 
 export function apply(ctx: Context, config: Config): void {
   const base = config.basePath.replace(/\/+$/, '') || BOOTSTRAP_BASE
@@ -185,16 +232,12 @@ export function apply(ctx: Context, config: Config): void {
   // settings endpoint and the queue always see concrete values.
   config.voice = config.voice ?? 'zh-CN-XiaoxiaoNeural'
   config.voiceEn = config.voiceEn ?? 'en-US-AriaNeural'
+  config.voiceMode = config.voiceMode === 'auto' ? 'auto' : 'single'
   const initialRate = Number.isFinite(config.rate) ? config.rate : 1
   const initialVolume = Number.isFinite(config.volume) ? config.volume : 100
   config.rate = initialRate
   config.volume = initialVolume
   config.reply = config.reply ?? { mode: 'auto' }
-  const queue = new TtsQueue({
-    voice: config.voice,
-    voiceEn: config.voiceEn,
-    prosody: { rate: initialRate, volume: initialVolume },
-  })
   // Test stubs and older configs may omit `speech`; fall back to the schema
   // defaults instead of crashing the tap.
   const speech: Required<SpeechOptions> = config.speech ?? {
@@ -214,6 +257,42 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: Number.isFinite(brief.timeoutMs) ? Math.min(2000, Math.max(0, brief.timeoutMs)) : 400,
     onMissing: brief.onMissing === 'skip' ? 'skip' : 'read',
   }
+  const tts: TtsRuntimeConfig = config.tts ?? {
+    provider: 'edge',
+    baseUrl: '',
+    apiKeyEnv: 'OPENAI_API_KEY',
+    model: 'tts-1',
+    voice: '',
+    fallback: 'edge',
+    timeoutMs: 30_000,
+  }
+  const ttsBaseUrl = tts.baseUrl?.trim() ?? ''
+  const ttsProvider = tts.provider === 'openai-compatible' && ttsBaseUrl ? 'openai-compatible' : 'edge'
+  config.tts = {
+    provider: ttsProvider,
+    baseUrl: ttsBaseUrl,
+    apiKeyEnv: tts.apiKeyEnv?.trim() || 'OPENAI_API_KEY',
+    model: tts.model?.trim() || 'tts-1',
+    voice: tts.voice?.trim() || '',
+    fallback: tts.fallback === 'none' ? 'none' : 'edge',
+    timeoutMs: Number.isFinite(tts.timeoutMs) ? Math.min(120_000, Math.max(1000, tts.timeoutMs)) : 30_000,
+  }
+  if (tts.provider === 'openai-compatible' && !ttsBaseUrl) {
+    // eslint-disable-next-line no-console
+    console.warn('[dsh-voice] tts.baseUrl is empty; using the free Edge provider')
+  }
+  const providers = buildProviders(config.tts)
+  const queue = new TtsQueue({
+    // A custom provider's voice wins; empty means reuse the Edge voice.
+    voice: config.tts.voice || config.voice,
+    voiceEn: config.voiceEn,
+    prosody: { rate: initialRate, volume: initialVolume },
+    singleVoice: config.voiceMode === 'single',
+    provider: providers,
+    providerVoice: config.tts.provider === 'openai-compatible'
+      ? config.tts.voice || config.voice
+      : config.voice,
+  })
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {
       try {
@@ -417,6 +496,45 @@ export function apply(ctx: Context, config: Config): void {
             config.voiceEn = voiceEn
             config.rate = rate
             config.volume = volume
+            // TTS backend changes are applied live; the key itself stays in
+            // the environment, only its variable name is persisted here.
+            const nextTts: TtsRuntimeConfig = {
+              provider: patch.ttsProvider === 'openai-compatible' ? 'openai-compatible' : config.tts.provider,
+              baseUrl: typeof patch.ttsBaseUrl === 'string' ? patch.ttsBaseUrl.trim() : config.tts.baseUrl,
+              apiKeyEnv: typeof patch.ttsApiKeyEnv === 'string' && patch.ttsApiKeyEnv.trim()
+                ? patch.ttsApiKeyEnv.trim()
+                : config.tts.apiKeyEnv,
+              model: typeof patch.ttsModel === 'string' && patch.ttsModel.trim()
+                ? patch.ttsModel.trim()
+                : config.tts.model,
+              voice: typeof patch.ttsVoice === 'string' ? patch.ttsVoice.trim() : config.tts.voice,
+              fallback: patch.ttsFallback === 'none'
+                ? 'none'
+                : patch.ttsFallback === 'edge'
+                  ? 'edge'
+                  : config.tts.fallback,
+              timeoutMs: config.tts.timeoutMs,
+            }
+            if (patch.ttsProvider === 'edge') nextTts.provider = 'edge'
+            if (nextTts.provider === 'openai-compatible' && !/^https?:\/\//.test(nextTts.baseUrl)) {
+              nextTts.provider = 'edge'
+            }
+            const providerChanged =
+              nextTts.provider !== config.tts.provider ||
+              nextTts.baseUrl !== config.tts.baseUrl ||
+              nextTts.apiKeyEnv !== config.tts.apiKeyEnv ||
+              nextTts.model !== config.tts.model ||
+              nextTts.voice !== config.tts.voice ||
+              nextTts.fallback !== config.tts.fallback
+            config.tts = nextTts
+            if (providerChanged) {
+              queue.updateProviders(buildProviders(config.tts))
+            }
+            queue.updateProviderVoice(
+              config.tts.provider === 'openai-compatible'
+                ? config.tts.voice || voice
+                : voice,
+            )
             queue.updateVoices(voice, voiceEn)
             queue.updateProsody({ rate, volume })
             res.statusCode = 200
@@ -426,6 +544,8 @@ export function apply(ctx: Context, config: Config): void {
               settings: {
                 voice,
                 voiceEn,
+                voiceMode: config.voiceMode,
+                tts: { ...config.tts },
                 rate,
                 volume,
                 autoRead: (config.reply?.mode ?? 'auto') === 'auto',
@@ -452,8 +572,10 @@ export function apply(ctx: Context, config: Config): void {
       reply: config.reply ?? { mode: 'auto' },
       speech: { ...speech },
       brief: { ...config.brief },
+      tts: { ...config.tts },
       voice: config.voice,
       voiceEn: config.voiceEn,
+      voiceMode: config.voiceMode,
       rate: config.rate,
       volume: config.volume,
       basePath: base,

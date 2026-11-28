@@ -96,7 +96,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
 - **增量预览**：每次预览只上传"上次之后新增的音频"（用 `x-dsh-session` 关联），host 对每个会话只解码固定长度的滑动窗口（8s），所以长按再久，预览开销也不增长。超过 12s 停止预览。
 - **长按绕过 VAD**：按住本身就是明确意图，所以按下到松开之间的所有音频都会保留；只有短于 250ms 的采集会被当作误触丢弃（时长在补尾垫之前测量）。
 
-隐私边界：语音识别全部在本机 host 完成，音频不会上传到第三方；朗读使用微软 Edge TTS 在线合成（文本会发送到微软服务）。
+隐私边界：语音识别全部在本机 host 完成，音频不会上传到第三方；默认朗读使用微软 Edge TTS 在线合成（文本会发送到微软服务）。切换到 OpenAI 兼容服务后，朗读文本会发送到你自己配置的服务地址。
 
 ## 输入与回复模式
 
@@ -117,8 +117,9 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
   config:
     basePath: /dsh-voice-api               # HTTP 路由前缀（/dsh-voice-api/config 始终可作为引导路径）
     enabled: true                          # 关闭后不再挂接 llm/stream
-    voice: zh-CN-XiaoxiaoNeural
-    voiceEn: en-US-AriaNeural            # Edge TTS 音色
+    voice: zh-CN-XiaoxiaoNeural            # 默认中英共用音色（Edge）
+    voiceMode: single                      # single=一个音色读中英（推荐）；auto=旧的双音色
+    voiceEn: en-US-AriaNeural              # 仅在 voiceMode: auto 时使用
     cacheDir: ~/.cache/dsh-voice/models    # 模型磁盘缓存目录
     reply:
       mode: auto                           # auto=每条回复自动朗读；manual=只点每条回复的播放图标
@@ -126,13 +127,24 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
     # 输入两种模式：按住说话（长按麦克风/发送键）与通话模式（asr.callMode）
     speech:
       clean: true                          # 朗读前清洗 Markdown；表格/图片/图表默认跳过，只读说明
-      english: read                        # read=全部朗读（英文走英文音色）；skip=只念中文
+      english: read                        # read=全部朗读；skip=只念中文
       mode: brief                          # brief=读 dsh-brief 产出的 VoiceBrief；read=朗读清洗后的全文
     brief:
       source: external                     # external=读 @zgsgs/dsh-brief 的 sidecar；embedded=旧内置引擎过渡
       dir: ~/.dsh/voice-briefs             # 必须和 dsh-brief 的 briefDir 一致
       timeoutMs: 400                       # 等生产端写 sidecar 的上限；超时走 onMissing
       onMissing: read                      # read=读全文兜底；skip=保持静默
+
+    # TTS 后端：默认在线免费 Edge；也可接任意 OpenAI 兼容 /v1/audio/speech
+    # （OpenAI 付费、Qwen3-TTS、CosyVoice 本地服务等）。
+    tts:
+      provider: edge                       # edge | openai-compatible
+      baseUrl: ''                          # 例：http://127.0.0.1:8000/v1
+      apiKeyEnv: OPENAI_API_KEY            # 只存环境变量名，不把密钥写进配置
+      model: tts-1                         # 自定义服务的模型名
+      voice: ''                            # 留空沿用上面的 voice
+      fallback: edge                       # 主服务失败时回退免费 Edge；none=不降级
+      timeoutMs: 30000
     asr:
       model: csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
       modelHost: https://huggingface.co    # 国内可改为 https://hf-mirror.com
@@ -143,7 +155,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       mode: toggle                         # toggle | hold
 ```
 
-快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。同一页还能调中文/英文音色、语速、音量、自动朗读与英文跳过；高亮默认黄色 60%，可改颜色与透明度。朗读时手动滚动正文，自动跟随会暂停 4 秒，避免抢滚动条；连接建立后会预热中文语音通道，重复句与重播走本地缓存，不再重复合成。
+快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。同一页还能调中英共用音色、语音服务（Edge 免费 / OpenAI 兼容付费或本地）、语速、音量、自动朗读与英文跳过；高亮默认黄色 60%，可改颜色与透明度。朗读时手动滚动正文，自动跟随会暂停 4 秒，避免抢滚动条；连接建立后会预热中文语音通道，重复句与重播走本地缓存，不再重复合成。
 
 ## 表格、图片、图表怎么读
 

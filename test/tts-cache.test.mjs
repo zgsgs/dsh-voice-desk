@@ -2,21 +2,16 @@ import assert from 'node:assert/strict'
 
 const { TtsQueue } = await import('../lib/tts-queue.js')
 
-const queue = new TtsQueue()
 let synthCalls = 0
-const tts = {
-  setMetadata: async () => undefined,
-  toStream: async () => {
+const provider = {
+  id: 'fake',
+  synthesize: async () => {
     synthCalls++
-    return {
-      audioStream: (async function* () {
-        yield Buffer.from([0xff, 0xfb, 0x90, 0x00])
-      })(),
-    }
+    return Buffer.from([0xff, 0xfb, 0x90, 0x00])
   },
   close: async () => undefined,
 }
-queue.engineFor = () => ({ tts, ready: null })
+const queue = new TtsQueue({ provider })
 
 const frames = []
 queue.subscribe((frame) => frames.push(frame))

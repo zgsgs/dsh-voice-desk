@@ -1,6 +1,7 @@
 // Barge-in semantics test: cancel drops in-flight synthesis, and an aborted
 // turn does not flush its trailing half-sentence.
 import { apply } from '../lib/index.js'
+import { startFakeTts, fakeTtsConfig } from './helpers/fake-tts-server.mjs'
 
 const listeners = new Map()
 const routes = []
@@ -34,6 +35,8 @@ const config = {
     mode: 'toggle',
   },
 }
+const fakeTts = await startFakeTts()
+config.tts = fakeTtsConfig(fakeTts.baseUrl)
 apply(ctx, config)
 
 const frames = []

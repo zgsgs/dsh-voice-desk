@@ -2,6 +2,7 @@
 // enters the TTS queue, instead of every streamed sentence.
 import { apply } from '../lib/index.js'
 import { buildVoiceBrief } from '../lib/speech.js'
+import { startFakeTts, fakeTtsConfig } from './helpers/fake-tts-server.mjs'
 
 const listeners = new Map()
 const routes = []
@@ -11,6 +12,7 @@ const ctx = {
   webServer: { register(route) { routes.push(route); return () => {} } },
 }
 
+const fakeTts = await startFakeTts()
 apply(ctx, {
   basePath: '/dsh-voice-api',
   voice: 'zh-CN-XiaoxiaoNeural',
@@ -22,6 +24,7 @@ apply(ctx, {
   // behavior lives in test/external-brief.test.mjs.
   brief: { source: 'embedded', dir: '/tmp/dsh-voice-test-briefs', timeoutMs: 0, onMissing: 'read' },
   asr: { autoSend: false, mode: 'toggle', hotkey: 'Control' },
+  tts: fakeTtsConfig(fakeTts.baseUrl),
 })
 
 const frames = []

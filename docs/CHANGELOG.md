@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.39] — 2026-11-28
+
+### Changed
+
+- **默认单音色**：新增 `voiceMode: single`（默认），中英混排不再按 CJK/Latin 切成两段、不再切换 `voice` / `voiceEn` 和 Edge engine；一个句子一个队列项，英文带中文口音可接受，换来句间更连贯。`voiceMode: auto` 保留旧双音色行为。
+- **TTS provider 层**：`TtsQueue` 不再直接依赖 `MsEdgeTTS`，改为 `TtsProvider`。默认 `EdgeTtsProvider`（在线免费）；新增 `OpenAiTtsProvider`，可接任意 OpenAI 兼容 `POST /v1/audio/speech`（OpenAI 付费、Qwen3-TTS、CosyVoice 本地服务等）。
+- 新增 `tts.provider / baseUrl / apiKeyEnv / model / voice / fallback / timeoutMs` 配置；密钥只从环境变量读取，不写入配置；主服务失败可按 `fallback: edge` 回退免费 Edge。
+- 设置页增加“语音服务”（Edge 免费 / OpenAI 兼容付费或本地）与地址、模型、音色、Key 变量、失败回退；`POST /settings` 运行时即时切换 provider。
+- `TtsQueue` 增加 `updateProviders` / `updateProviderVoice`；provider 音色与 Edge 音色分离，切换服务不会误改中英共用音色。
+
+### Tests
+
+- 新增 `test/single-voice.test.mjs`：中英混排只合成一次、只出一帧；改未使用的英文音色不关闭 provider。
+- 新增 `test/tts-provider.test.mjs`：本地 HTTP `/v1/audio/speech` 请求体（model/input/voice/response_format/speed）与 Bearer；失效主 provider 自动走 fallback。
+- `npm test`：host + vitest 102 例全绿；`node verify-client.mjs` 全绿。
+- 真实 DSH：中英混排“这是中文，这是 English mixed sentence，数字 2026。”SSE 只有 `seq 0` 一帧（31968 bytes），无重复、无语言切换；本地 OpenAI 兼容假服务被真实调用，请求 `voice=test-voice`、`bytes=11232`；切回 Edge 后正常。
+
 ## [0.8.2-desk.38] — 2026-11-28
 
 ### Fixed

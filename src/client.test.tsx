@@ -848,10 +848,10 @@ describe('VoiceSettings', () => {
     expect(screen.getByRole('alert').textContent).toContain('占用')
   })
 
-  it('changes voice, rate, volume, auto-read and English handling', () => {
+  it('changes the shared voice, rate, volume, auto-read and English handling', () => {
     render(<VoiceSettings />)
-    fireEvent.change(screen.getByLabelText('中文音色'), { target: { value: 'zh-CN-YunxiNeural' } })
-    fireEvent.change(screen.getByLabelText('英文音色'), { target: { value: 'en-US-JennyNeural' } })
+    fireEvent.change(screen.getByLabelText('中英音色'), { target: { value: 'zh-CN-YunxiNeural' } })
+    expect(screen.queryByLabelText('英文音色')).toBeNull()
     fireEvent.change(screen.getByLabelText('语速'), { target: { value: '1.15' } })
     fireEvent.change(screen.getByLabelText('音量'), { target: { value: '75' } })
     fireEvent.click(screen.getByText('手动播放'))
@@ -861,7 +861,8 @@ describe('VoiceSettings', () => {
     expect(screen.getByText('75%')).toBeTruthy()
     expect(speechSettings()).toMatchObject({
       voice: 'zh-CN-YunxiNeural',
-      voiceEn: 'en-US-JennyNeural',
+      voiceEn: 'en-US-AriaNeural',
+      voiceMode: 'single',
       rate: 1.15,
       volume: 75,
       autoRead: false,
@@ -872,6 +873,13 @@ describe('VoiceSettings', () => {
       autoRead: false,
       english: 'skip',
     })
+  })
+
+  it('keeps the English voice row when auto mode is explicitly selected', () => {
+    localStorage.setItem('dsh-voice:speech', JSON.stringify({ voiceMode: 'auto' }))
+    render(<VoiceSettings />)
+    expect(screen.getByLabelText('中文音色')).toBeTruthy()
+    expect(screen.getByLabelText('英文音色')).toBeTruthy()
   })
 
   it('switches between voice brief and full reading, default brief', () => {

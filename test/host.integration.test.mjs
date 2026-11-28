@@ -4,6 +4,7 @@
 // 2. sentences reach the TTS queue and are broadcast as voice frames
 // 3. the SSE/cancel/ping routes register
 import { apply, Config } from '../lib/index.js'
+import { startFakeTts, fakeTtsConfig } from './helpers/fake-tts-server.mjs'
 
 // --- stub ctx ---
 const listeners = new Map()
@@ -45,6 +46,8 @@ const config = {
     hotkey: 'Control',
   },
 }
+const fakeTts = await startFakeTts()
+config.tts = fakeTtsConfig(fakeTts.baseUrl)
 apply(ctx, config)
 
 // routes registered?
@@ -105,6 +108,10 @@ console.log('  ok  routes registered')
   }
   console.log('  ok  /config returns asr:', parsed.asr.model, '| host:', parsed.asr.modelHost)
   console.log('  ok  /config exposes the press-to-talk hotkey:', parsed.asr.hotkey)
+  if (parsed.voiceMode !== 'single' || parsed.tts?.provider !== 'openai-compatible') {
+    throw new Error('config route missing single-voice/provider config: ' + body)
+  }
+  console.log('  ok  /config exposes one voice + provider:', parsed.voiceMode, parsed.tts.provider)
 }
 
 // /settings applies voice/rate/volume/auto/english at runtime.

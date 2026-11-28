@@ -1,6 +1,7 @@
 // Reply modes: manual mode stays silent on auto playback, and /speak replays a
 // chosen message through the same queue.
 import { apply, Config } from '../lib/index.js'
+import { startFakeTts, fakeTtsConfig } from './helpers/fake-tts-server.mjs'
 
 const listeners = new Map()
 const routes = []
@@ -29,6 +30,8 @@ const config = {
   reply: { mode: 'manual' },
   asr: { autoSend: false, mode: 'toggle', hotkey: 'Control' },
 }
+const fakeTts = await startFakeTts()
+config.tts = fakeTtsConfig(fakeTts.baseUrl)
 apply(ctx, config)
 
 const frames = []

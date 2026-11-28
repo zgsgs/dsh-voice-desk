@@ -1,6 +1,7 @@
 // Full-reply streaming must still be cleaned: reading raw deltas aloud would
 // pronounce Markdown markers, links and code fences literally.
 import { apply } from '../lib/index.js'
+import { startFakeTts, fakeTtsConfig } from './helpers/fake-tts-server.mjs'
 
 const listeners = new Map()
 const routes = []
@@ -19,6 +20,8 @@ const config = {
   speech: { clean: true, read: 'full', maxChars: 180, maxSentences: 3, summarizeThreshold: 80 },
   asr: { autoSend: false, mode: 'toggle', hotkey: 'Control' },
 }
+const fakeTts = await startFakeTts()
+config.tts = fakeTtsConfig(fakeTts.baseUrl)
 apply(ctx, config)
 
 const frames = []

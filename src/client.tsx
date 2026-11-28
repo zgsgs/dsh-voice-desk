@@ -62,6 +62,15 @@ interface HostConfig {
   speech?: { english?: 'read' | 'skip'; mode?: 'brief' | 'read' }
   voice?: string
   voiceEn?: string
+  voiceMode?: 'single' | 'auto'
+  tts?: {
+    provider?: 'edge' | 'openai-compatible'
+    baseUrl?: string
+    apiKeyEnv?: string
+    model?: string
+    voice?: string
+    fallback?: 'none' | 'edge'
+  }
   rate?: number
   volume?: number
   basePath: string
@@ -77,6 +86,14 @@ let cachedConfig: HostConfig | null = null
 export interface SpeechSettings {
   voice: string
   voiceEn: string
+  /** single: one voice reads both scripts; auto: legacy zh/en split. */
+  voiceMode: 'single' | 'auto'
+  ttsProvider: 'edge' | 'openai-compatible'
+  ttsBaseUrl: string
+  ttsApiKeyEnv: string
+  ttsModel: string
+  ttsVoice: string
+  ttsFallback: 'none' | 'edge'
   rate: number
   volume: number
   autoRead: boolean
@@ -87,6 +104,13 @@ export interface SpeechSettings {
 export const DEFAULT_SPEECH: SpeechSettings = {
   voice: 'zh-CN-XiaoxiaoNeural',
   voiceEn: 'en-US-AriaNeural',
+  voiceMode: 'single',
+  ttsProvider: 'edge',
+  ttsBaseUrl: '',
+  ttsApiKeyEnv: 'OPENAI_API_KEY',
+  ttsModel: 'tts-1',
+  ttsVoice: '',
+  ttsFallback: 'edge',
   rate: 1,
   volume: 100,
   autoRead: true,
@@ -104,6 +128,17 @@ function clampSpeech(
   return {
     voice: typeof patch.voice === 'string' ? patch.voice : base.voice,
     voiceEn: typeof patch.voiceEn === 'string' ? patch.voiceEn : base.voiceEn,
+    voiceMode: patch.voiceMode === 'auto' || patch.voiceMode === 'single' ? patch.voiceMode : base.voiceMode,
+    ttsProvider: patch.ttsProvider === 'openai-compatible' || patch.ttsProvider === 'edge'
+      ? patch.ttsProvider
+      : base.ttsProvider,
+    ttsBaseUrl: typeof patch.ttsBaseUrl === 'string' ? patch.ttsBaseUrl : base.ttsBaseUrl,
+    ttsApiKeyEnv: typeof patch.ttsApiKeyEnv === 'string' ? patch.ttsApiKeyEnv : base.ttsApiKeyEnv,
+    ttsModel: typeof patch.ttsModel === 'string' ? patch.ttsModel : base.ttsModel,
+    ttsVoice: typeof patch.ttsVoice === 'string' ? patch.ttsVoice : base.ttsVoice,
+    ttsFallback: patch.ttsFallback === 'none' || patch.ttsFallback === 'edge'
+      ? patch.ttsFallback
+      : base.ttsFallback,
     rate: typeof patch.rate === 'number'
       ? Math.min(1.3, Math.max(0.7, patch.rate))
       : base.rate,
@@ -161,6 +196,13 @@ export function speechFromHost(c: HostConfig): SpeechSettings {
   return clampSpeech({
     voice: c.voice,
     voiceEn: c.voiceEn,
+    voiceMode: c.voiceMode,
+    ttsProvider: c.tts?.provider,
+    ttsBaseUrl: c.tts?.baseUrl,
+    ttsApiKeyEnv: c.tts?.apiKeyEnv,
+    ttsModel: c.tts?.model,
+    ttsVoice: c.tts?.voice,
+    ttsFallback: c.tts?.fallback,
     rate: c.rate,
     volume: c.volume,
     autoRead: c.reply?.mode !== 'manual',
@@ -900,16 +942,16 @@ export function VoiceSettings(): React.ReactElement {
         <div className="dshv-setting-copy">
           <div className="dshv-setting-label">朗读音色与节奏</div>
           <div className="dshv-setting-hint">
-            中文、英文各用一个音色；语速与音量立即作用于下一句。设置保存在本地，重连宿主后自动同步。
+            默认一个音色读中英，不再按语言切引擎；英文会带中文口音，但句间更连贯。语速与音量立即作用于下一句。
           </div>
           {speechError === null ? null : <div className="dshv-setting-error" role="alert">{speechError}</div>}
         </div>
         <div className="dshv-speech-controls">
           <label className="dshv-speech-row">
-            <span>中文音色</span>
+            <span>{speech.voiceMode === 'auto' ? '中文音色' : '中英共用音色'}</span>
             <select
               className="dshv-speech-select"
-              aria-label="中文音色"
+              aria-label={speech.voiceMode === 'auto' ? '中文音色' : '中英音色'}
               value={speech.voice}
               onChange={(e) => updateSpeech({ voice: e.target.value })}
             >
@@ -919,20 +961,94 @@ export function VoiceSettings(): React.ReactElement {
               <option value="zh-CN-YunjianNeural">云健 · 男声</option>
             </select>
           </label>
-          <label className="dshv-speech-row">
-            <span>英文音色</span>
+          {speech.voiceMode === 'auto' ? (
+            <label className="dshv-speech-row">
+              <span>英文音色</span>
+              <select
+                className="dshv-speech-select"
+                aria-label="英文音色"
+                value={speech.voiceEn}
+                onChange={(e) => updateSpeech({ voiceEn: e.target.value })}
+              >
+                <option value="en-US-AriaNeural">Aria · 女声</option>
+                <option value="en-US-JennyNeural">Jenny · 女声</option>
+                <option value="en-US-GuyNeural">Guy · 男声</option>
+                <option value="en-US-DavisNeural">Davis · 男声</option>
+              </select>
+            </label>
+          ) : null}
+          <label className="dshv-speech-row dshv-speech-row-wide">
+            <span>语音服务</span>
             <select
               className="dshv-speech-select"
-              aria-label="英文音色"
-              value={speech.voiceEn}
-              onChange={(e) => updateSpeech({ voiceEn: e.target.value })}
+              aria-label="语音服务"
+              value={speech.ttsProvider}
+              onChange={(e) => updateSpeech({
+                ttsProvider: e.target.value === 'openai-compatible' ? 'openai-compatible' : 'edge',
+              })}
             >
-              <option value="en-US-AriaNeural">Aria · 女声</option>
-              <option value="en-US-JennyNeural">Jenny · 女声</option>
-              <option value="en-US-GuyNeural">Guy · 男声</option>
-              <option value="en-US-DavisNeural">Davis · 男声</option>
+              <option value="edge">Edge 免费（默认）</option>
+              <option value="openai-compatible">OpenAI 兼容（付费/本地）</option>
             </select>
           </label>
+          {speech.ttsProvider === 'openai-compatible' ? (
+            <>
+              <label className="dshv-speech-row dshv-speech-row-wide">
+                <span>服务地址</span>
+                <input
+                  className="dshv-speech-input"
+                  aria-label="服务地址"
+                  placeholder="http://127.0.0.1:8000/v1"
+                  value={speech.ttsBaseUrl}
+                  onChange={(e) => updateSpeech({ ttsBaseUrl: e.target.value })}
+                />
+              </label>
+              <label className="dshv-speech-row">
+                <span>模型</span>
+                <input
+                  className="dshv-speech-input"
+                  aria-label="语音模型"
+                  placeholder="tts-1 或 qwen3-tts"
+                  value={speech.ttsModel}
+                  onChange={(e) => updateSpeech({ ttsModel: e.target.value })}
+                />
+              </label>
+              <label className="dshv-speech-row">
+                <span>服务音色</span>
+                <input
+                  className="dshv-speech-input"
+                  aria-label="服务音色"
+                  placeholder="留空沿用上面的音色"
+                  value={speech.ttsVoice}
+                  onChange={(e) => updateSpeech({ ttsVoice: e.target.value })}
+                />
+              </label>
+              <label className="dshv-speech-row">
+                <span>Key 变量</span>
+                <input
+                  className="dshv-speech-input"
+                  aria-label="密钥环境变量"
+                  placeholder="OPENAI_API_KEY"
+                  value={speech.ttsApiKeyEnv}
+                  onChange={(e) => updateSpeech({ ttsApiKeyEnv: e.target.value })}
+                />
+              </label>
+              <label className="dshv-speech-row">
+                <span>失败回退</span>
+                <select
+                  className="dshv-speech-select"
+                  aria-label="失败回退"
+                  value={speech.ttsFallback}
+                  onChange={(e) => updateSpeech({
+                    ttsFallback: e.target.value === 'none' ? 'none' : 'edge',
+                  })}
+                >
+                  <option value="edge">回退到免费 Edge</option>
+                  <option value="none">不降级</option>
+                </select>
+              </label>
+            </>
+          ) : null}
           <label className="dshv-speech-row">
             <span>语速</span>
             <input
@@ -1208,13 +1324,20 @@ const UI_CSS = `
   margin-top: 10px;
 }
 .dshv-speech-row { display: flex; align-items: center; gap: 8px; min-width: 0 }
-.dshv-speech-row > span:first-child { width: 60px; flex: none; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8b949e) }
+.dshv-speech-row > span:first-child { width: 64px; flex: none; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8b949e) }
 .dshv-speech-select {
   min-width: 0; flex: 1; height: 28px; padding: 0 6px; box-sizing: border-box;
   border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));
   border-radius: 6px; background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08));
   color: var(--dsw-alias-label-primary, #24292f); font: inherit; font-size: 12px;
 }
+.dshv-speech-input {
+  min-width: 0; flex: 1; height: 28px; padding: 0 8px; box-sizing: border-box;
+  border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));
+  border-radius: 6px; background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08));
+  color: var(--dsw-alias-label-primary, #24292f); font: inherit; font-size: 12px;
+}
+.dshv-speech-row-wide { grid-column: 1 / -1 }
 .dshv-speech-range { flex: 1; min-width: 40px; accent-color: var(--dsw-alias-state-business-primary, #4d6bfe) }
 .dshv-speech-value { min-width: 42px; text-align: right; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8b949e); font-variant-numeric: tabular-nums }
 .dshv-speech-toggles { grid-column: 1 / -1 }

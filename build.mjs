@@ -83,6 +83,7 @@ console.log('[dsh-voice] build done: lib/index.js (host) + lib/client.js (browse
 for (const [entry, outfile] of [
   ['src/segmenter.ts', 'lib/segmenter.js'],
   ['src/tts-queue.ts', 'lib/tts-queue.js'],
+  ['src/tts-provider.ts', 'lib/tts-provider.js'],
   ['src/speech.ts', 'lib/speech.js'],
 ]) {
   await build({
