@@ -18,6 +18,9 @@ apply(ctx, {
   cacheDir: '/tmp/dsh-voice-test-cache',
   reply: { mode: 'auto' },
   speech: { clean: true, english: 'read', mode: 'brief' },
+  // This suite covers the transitional in-plugin engine. External provider
+  // behavior lives in test/external-brief.test.mjs.
+  brief: { source: 'embedded', dir: '/tmp/dsh-voice-test-briefs', timeoutMs: 0, onMissing: 'read' },
   asr: { autoSend: false, mode: 'toggle', hotkey: 'Control' },
 })
 

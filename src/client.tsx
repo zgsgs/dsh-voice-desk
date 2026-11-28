@@ -962,7 +962,7 @@ export function VoiceSettings(): React.ReactElement {
             <span className="dshv-speech-value">{speech.volume}%</span>
           </label>
           <div className="dshv-speech-row dshv-speech-toggles">
-            <span>回复内容</span>
+            <span>内容来源</span>
             <div className="dshv-opts">
               <button type="button" className="dshv-opt" data-active={speech.mode === 'brief' ? 'true' : undefined}
                 onClick={() => updateSpeech({ mode: 'brief' })}>语音简报</button>

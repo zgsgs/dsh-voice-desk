@@ -28,10 +28,11 @@ const { createOfflineRecognizer } = sherpa_onnx as unknown as {
   createOfflineRecognizer(config: Record<string, unknown>): SherpaRecognizer
 }
 
+import { readBriefWhenReady, sourceHash } from '@zgsgs/dsh-voice-contract'
 import { SentenceSegmenter, splitSentences } from './segmenter.ts'
 import { TtsQueue, type VoiceFrame } from './tts-queue.ts'
 import { visualCaption } from './message-text.ts'
-import { buildVoiceBrief, speechForReply, SpeechStreamShaper, type SpeechOptions } from './speech.ts'
+import { buildVoiceBrief, cleanForSpeech, speechForReply, SpeechStreamShaper, type SpeechOptions } from './speech.ts'
 
 /**
  * dsh-voice host half: llm/stream tap -> sentence segmentation -> TTS queue
@@ -88,6 +89,20 @@ export interface AsrRuntimeConfig {
   hotkey: string
 }
 
+function expandHomePath(value: string): string {
+  return value.replace(/^~(?=$|\/)/u, os.homedir())
+}
+
+export interface BriefRuntimeConfig {
+  /** external: consume a VoiceBrief sidecar; embedded: transitional old engine. */
+  source: 'external' | 'embedded'
+  /** Sidecar root; must match dsh-brief's briefDir. */
+  dir: string
+  timeoutMs: number
+  /** Missing sidecar: read the cleaned reply, or stay silent. */
+  onMissing: 'read' | 'skip'
+}
+
 export interface Config {
   basePath: string
   voice: string
@@ -101,6 +116,7 @@ export interface Config {
   asr: AsrRuntimeConfig
   reply: { mode: 'auto' | 'manual' }
   speech: Required<SpeechOptions>
+  brief: BriefRuntimeConfig
 }
 
 export const Config: z<Config> = z.object({
@@ -148,6 +164,16 @@ export const Config: z<Config> = z.object({
       mode: z.union([z.const('brief'), z.const('read')]).default('brief'),
     })
     .default({}),
+  brief: z
+    .object({
+      // external is the product default: dsh-brief owns content selection.
+      // embedded keeps the old in-plugin engine as a transition/fallback.
+      source: z.union([z.const('external'), z.const('embedded')]).default('external'),
+      dir: z.string().default(join(os.homedir(), '.dsh', 'voice-briefs')),
+      timeoutMs: z.number().min(0).max(2000).default(400),
+      onMissing: z.union([z.const('read'), z.const('skip')]).default('read'),
+    })
+    .default({}),
 })
 
 export function apply(ctx: Context, config: Config): void {
@@ -175,6 +201,18 @@ export function apply(ctx: Context, config: Config): void {
     clean: true,
     english: 'read',
     mode: 'read',
+  }
+  const brief: BriefRuntimeConfig = config.brief ?? {
+    source: 'external',
+    dir: join(os.homedir(), '.dsh', 'voice-briefs'),
+    timeoutMs: 400,
+    onMissing: 'read',
+  }
+  config.brief = {
+    source: brief.source === 'embedded' ? 'embedded' : 'external',
+    dir: brief.dir?.trim() ? expandHomePath(brief.dir.trim()) : join(os.homedir(), '.dsh', 'voice-briefs'),
+    timeoutMs: Number.isFinite(brief.timeoutMs) ? Math.min(2000, Math.max(0, brief.timeoutMs)) : 400,
+    onMissing: brief.onMissing === 'skip' ? 'skip' : 'read',
   }
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {
@@ -212,7 +250,7 @@ export function apply(ctx: Context, config: Config): void {
     // Manual reply mode: the host stays silent; the client replays a chosen
     // message through /speak instead.
     if ((config.reply?.mode ?? 'auto') === 'manual') return next()
-    return tapStream(sessionId, next(), queue, speech)
+    return tapStream(sessionId, next(), queue, speech, config.brief)
   })
 
   // --- HTTP surface: SSE stream, cancel, and the wiring ping. ---
@@ -259,7 +297,7 @@ export function apply(ctx: Context, config: Config): void {
         req.on('data', (c) => {
           body += c
         })
-        req.on('end', () => {
+        req.on('end', async () => {
           let sessionId = ''
           let text = ''
           let raw = ''
@@ -277,17 +315,30 @@ export function apply(ctx: Context, config: Config): void {
             res.end(JSON.stringify({ error: 'sessionId and text are required' }))
             return
           }
-          const speechText = speechForReply((raw || text).slice(0, 20_000), speech)
-          if (speechText) {
-            const { sentences, tail } = splitSentences(speechText)
-            for (const piece of [...sentences, tail]) {
-              const t = piece.trim()
-              if (t) queue.enqueue(sessionId, t)
+          try {
+            const source = (raw || text).slice(0, 20_000)
+            const speechText = await resolveBriefSpeech({
+              sessionId,
+              rawSource: raw || text,
+              captionSource: source,
+              speech,
+              brief: config.brief,
+            })
+            if (speechText) {
+              const { sentences, tail } = splitSentences(speechText)
+              for (const piece of [...sentences, tail]) {
+                const t = piece.trim()
+                if (t) queue.enqueue(sessionId, t)
+              }
             }
+            res.statusCode = 200
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ ok: true, source: speech.mode === 'brief' ? (config.brief?.source ?? 'external') : 'read' }))
+          } catch (error) {
+            res.statusCode = 500
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ error: String((error as Error)?.message ?? error) }))
           }
-          res.statusCode = 200
-          res.setHeader('content-type', 'application/json')
-          res.end(JSON.stringify({ ok: true }))
         })
       },
     }),
@@ -390,6 +441,7 @@ export function apply(ctx: Context, config: Config): void {
       asr: config.asr,
       reply: config.reply ?? { mode: 'auto' },
       speech: { ...speech },
+      brief: { ...config.brief },
       voice: config.voice,
       voiceEn: config.voiceEn,
       rate: config.rate,
@@ -753,11 +805,60 @@ function forwardedVia(options: GenerateOptions): string | undefined {
   return typeof via === 'string' && via.length > 0 ? via : undefined
 }
 
+/**
+ * Turn one completed reply into the text to speak, without ever re-summarizing
+ * an external VoiceBrief. In brief mode the content decision belongs to
+ * dsh-brief; this function only transports and normalizes it.
+ */
+export async function resolveBriefSpeech({
+  sessionId,
+  rawSource,
+  captionSource,
+  speech,
+  brief,
+}: {
+  sessionId: string
+  rawSource: string
+  captionSource: string
+  speech: Required<SpeechOptions>
+  brief?: BriefRuntimeConfig
+}): Promise<string> {
+  if ((speech.mode ?? 'read') !== 'brief') {
+    return speechForReply(captionSource, speech).trim()
+  }
+  const runtime = brief ?? {
+    source: 'embedded' as const,
+    dir: join(os.homedir(), '.dsh', 'voice-briefs'),
+    timeoutMs: 0,
+    onMissing: 'read' as const,
+  }
+  if (runtime.source === 'embedded') {
+    return buildVoiceBrief(captionSource).trim()
+  }
+  const found = await readBriefWhenReady({
+    sessionId,
+    sourceHash: sourceHash(rawSource),
+    root: runtime.dir,
+    timeoutMs: runtime.timeoutMs,
+    intervalMs: 20,
+  })
+  if (found?.say) {
+    const say = speech.clean === false ? found.say : cleanForSpeech(found.say)
+    return say.trim()
+  }
+  // A missing brief must not silently swallow the turn. Reading the cleaned
+  // reply is the honest fallback; `skip` is available for callers that prefer
+  // silence over a long read.
+  if (runtime.onMissing === 'skip') return ''
+  return speechForReply(captionSource, { ...speech, mode: 'read' }).trim()
+}
+
 export async function* tapStream(
   sessionId: string,
   inner: AsyncIterable<StreamChunk>,
   queue: TtsQueue,
   speech: SpeechOptions,
+  brief?: BriefRuntimeConfig,
 ): AsyncIterable<StreamChunk> {
   // Two reply modes share one tap:
   // - brief: hold the full reply, then speak one short human summary;
@@ -766,6 +867,7 @@ export async function* tapStream(
   const segmenter = new SentenceSegmenter()
   const shaper = new SpeechStreamShaper()
   let briefSource = ''
+  let rawSource = ''
   let completed = false
   let finishReason: unknown = null
   // Deltas still go through the speech cleaner: reading raw text aloud would
@@ -785,6 +887,7 @@ export async function* tapStream(
       if (chunk.type === 'text-delta' && chunk.text) {
         if (briefMode) {
           briefSource += chunk.text
+          rawSource += chunk.text
         } else {
           for (const s of segmenter.feed(shaper.feed(chunk.text))) speakPiece(s)
         }
@@ -828,8 +931,14 @@ export async function* tapStream(
       (finishReason as { kind?: unknown }).kind === 'aborted'
     if (completed && !aborted) {
       if (briefMode) {
-        const brief = buildVoiceBrief(briefSource).trim()
-        if (brief) queue.enqueue(sessionId, brief)
+        const briefText = await resolveBriefSpeech({
+          sessionId,
+          rawSource,
+          captionSource: briefSource,
+          speech: { clean: true, english: 'read', mode: 'brief', ...speech },
+          brief,
+        })
+        if (briefText) queue.enqueue(sessionId, briefText)
       } else {
         flushText()
       }

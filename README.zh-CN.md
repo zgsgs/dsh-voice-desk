@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮（默认黄色 60%，可在设置里改颜色/透明度）与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要展示与摘要朗读不在本插件内。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
+> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮（默认黄色 60%，可在设置里改颜色/透明度）与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要展示与摘要朗读不在本插件内；`brief` 模式的内容由 `@zgsgs/dsh-brief` 生产，`dsh-voice` 只读 `say`。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
 
 DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 → 模型流式回答 → 语音朗读，并且支持**开口即打断**（barge-in）。
 
@@ -127,6 +127,12 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
     speech:
       clean: true                          # 朗读前清洗 Markdown；表格/图片/图表默认跳过，只读说明
       english: read                        # read=全部朗读（英文走英文音色）；skip=只念中文
+      mode: brief                          # brief=读 dsh-brief 产出的 VoiceBrief；read=朗读清洗后的全文
+    brief:
+      source: external                     # external=读 @zgsgs/dsh-brief 的 sidecar；embedded=旧内置引擎过渡
+      dir: ~/.dsh/voice-briefs             # 必须和 dsh-brief 的 briefDir 一致
+      timeoutMs: 400                       # 等生产端写 sidecar 的上限；超时走 onMissing
+      onMissing: read                      # read=读全文兜底；skip=保持静默
     asr:
       model: csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
       modelHost: https://huggingface.co    # 国内可改为 https://hf-mirror.com

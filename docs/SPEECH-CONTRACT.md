@@ -2,6 +2,16 @@
 
 > 状态：`.36` 起增加 `brief | read` 回复模式；`.35` 的结构化 `SpeechPlan` 仍是两条链路的共同底座。目标是让语音只读“解释”，不读图片、表格、图表、流程图、URL、术语和中文说明标签；自动朗读和重播必须一致。
 
+## 0.0 生产/消费边界（`.37` 起）
+
+- `dsh-voice` 只决定“怎么读”：清洗、句读、队列、播放；不再决定“读什么”。
+- `@zgsgs/dsh-brief` 负责“读什么”：在 `finish` 后产出一份 VoiceBrief v1 sidecar，`say` 是最终口播文本，`sourceHash` 是整轮正文的 content hash。
+- `@zgsgs/dsh-voice-contract` 只提供 schema 与 sidecar 读写；两个插件不互相 import，避免耦合。
+- `dsh-voice` 的 `brief.source: external` 读 sidecar；`embedded` 只用于过渡/回滚。
+- sidecar 缺失时 `onMissing: read` 读清洗后的全文，`skip` 保持静默。
+- `read` 模式仍由 `dsh-voice` 自己清洗和逐句播放；这不是内容选择。
+- 手动重播 `/speak` 用同一 `sourceHash` 查 sidecar；首播与重播共用同一 `say`。
+
 ## 0. 两种回复模式（`.36` 起）
 
 | 模式 | 行为 | 适用 |

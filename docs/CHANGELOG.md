@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.37] — 2026-11-28
+
+### Changed
+
+- **职责拆分**：`dsh-voice` 只负责怎么读；新增 `@zgsgs/dsh-brief` 负责读什么，通过 `@zgsgs/dsh-voice-contract` 的 VoiceBrief v1 sidecar 交换，不互相 import。
+- `dsh-voice` 新增 `brief.source: external | embedded`，默认 `external`；`embedded` 只作为过渡兜底。
+- `brief` 模式改为按 `sessionId + sourceHash` 读取 sidecar；读到就原样读 `say`，不再二次摘要。
+- sidecar 缺失时 `brief.onMissing: read | skip`，默认 `read`；`read` 模式完全不受影响。
+- `/speak` 同样先查 sidecar，手动重播与首播共用同一份 `say`。
+- 设置页「回复内容」改为「内容来源」，选项仍为「语音简报 / 朗读原文」。
+- `dsh-voice` 仍保留旧规则引擎，但只允许在 `source: embedded` 时使用；后续版本删除。
+
+### Added
+
+- `@zgsgs/dsh-voice-contract` 0.1.0：VoiceBrief v1 schema、content hash、原子 sidecar 读写、超时等待、清理。
+- `@zgsgs/dsh-brief` 0.1.0：把现有选句/排名/图注引擎搬到生产端，完成一轮写一份 sidecar。
+- 测试新增 `external-brief.test.mjs`、`e2e-brief.test.mjs`；`dsh-brief` 新增 15 组引擎回归与 8 组 host 用例。
+
+### Tests
+
+- `npm test`：host + vitest 101 例全绿。
+- `node verify-client.mjs` 全绿。
+- 设置页 mock 截图检查：三行对齐、文字无遮挡。
+
 ## [0.8.2-desk.36.2] — 2026-11-28
 
 ### Changed
