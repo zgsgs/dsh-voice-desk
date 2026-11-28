@@ -52,6 +52,10 @@ const LATIN_CHAR = /[A-Za-z]/
 /** Runs shorter than this are left to the Chinese voice: too short to justify
  *  a voice switch (it would chop the sentence into unlistenable pieces). */
 const MIN_EN_LETTERS = 4
+/** Two identical whole replies closer than this are the same turn, not two
+ *  turns: DSH can dispatch the same request twice (for example a checkpoint
+ *  retry or a mirror stream), and each copy would otherwise be spoken. */
+const SPEECH_DEDUPE_MS = 5_000
 
 /**
  * Split text into Chinese / English runs for voice routing.
@@ -126,6 +130,8 @@ interface Engine {
 
 export class TtsQueue {
   private readonly queues = new Map<string, SessionQueue>()
+  /** Last whole-reply key spoken per session, for duplicate-stream damping. */
+  private readonly recentSpeech = new Map<string, { key: string; at: number }>()
   private readonly listeners = new Set<FrameListener>()
   private voices: Record<SpeechLang, string>
   private readonly engines = new Map<SpeechLang, Engine>()
@@ -250,9 +256,15 @@ export class TtsQueue {
   }
 
   /** Enqueue one sentence for a session; starts the pump if idle. */
-  enqueue(sessionId: string, text: string): void {
+  enqueue(sessionId: string, text: string, dedupeKey?: string): void {
     const runs = splitByLanguage(text)
     if (runs.length === 0) return
+    if (dedupeKey !== undefined) {
+      const now = Date.now()
+      const previous = this.recentSpeech.get(sessionId)
+      if (previous && previous.key === dedupeKey && now - previous.at < SPEECH_DEDUPE_MS) return
+      this.recentSpeech.set(sessionId, { key: dedupeKey, at: now })
+    }
     let q = this.queues.get(sessionId)
     if (!q) {
       q = {

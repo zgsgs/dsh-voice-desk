@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.38] — 2026-11-28
+
+### Fixed
+
+- **同一轮回复被朗读两次**：真实 DSH 下同一 `sessionId` 会收到两条相同的 `ctx.llm.stream`（同一轮、同一 `messages`、同文本），`TtsQueue` 因此 `enqueue` 两次，SSE 出现 `seq 0/1` 两帧。消费端以 VoiceBrief 的 `sourceHash` 作为幂等键：同一 session 5 秒内相同 `brief:<hash>` 只入队一次；不同 hash 或超过窗口仍正常朗读。手动 `/speak` 不传该键，重播不受影响。
+
+### Added
+
+- `test/duplicate-stream.test.mjs`：同键只念一次、不同键正常念。
+
+### Tests
+
+- `npm test`：host + vitest 101 例全绿。
+- `node verify-client.mjs` 全绿。
+- 真机 DSH：发送“请只回复：墙是白色的”，SSE 只收到 `seq 0` 一帧（11232 bytes），重复帧消失。
+
 ## [0.8.2-desk.37] — 2026-11-28
 
 ### Changed

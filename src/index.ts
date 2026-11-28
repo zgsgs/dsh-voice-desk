@@ -938,7 +938,7 @@ export async function* tapStream(
           speech: { clean: true, english: 'read', mode: 'brief', ...speech },
           brief,
         })
-        if (briefText) queue.enqueue(sessionId, briefText)
+        if (briefText) queue.enqueue(sessionId, briefText, `brief:${sourceHash(rawSource)}`)
       } else {
         flushText()
       }
