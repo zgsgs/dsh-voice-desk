@@ -41,7 +41,7 @@
 | 44 | `src/speech.ts` / `src/message-text.ts` | 朗读主路径改为 `SpeechPlan`：Markdown/原生视觉块先解析成“文本段 + 视觉段”，视觉段只带 `speechText`；图片/图表/流程图/表格按固定优先级取解释，表格行、URL、Mermaid 源码不读；新增 [SPEECH-CONTRACT.md](./SPEECH-CONTRACT.md) 与 20 条真实 block fixtures | 中文标签正则越补越多、仍会被 token 边界绕过；需要结构而不是字符串补丁 |
 | 46 | `src/speech.ts` / `src/index.ts` / `src/client.tsx` | 新增 `speech.mode: brief \| read`，默认 `brief`：整轮结束只入队一条语音简报（结论/表格排名/图注/下一步），`read` 保留逐句朗读；`tableRankingSpeech` 只对明确数值表排序；设置页可切换；`/speak` 带 `raw` 复用 brief | 盲听要听懂结论，不要听一大坨证据；统计类要讲最高/最低/最好/排序 |
 | 45 | `src/speech.ts` | 代码围栏状态前移到 `SpeechStreamShaper`：开/闭 ``` 与围栏体直接丢弃，部分 ``` 会被 hold；修复首播把 Mermaid 源码读出来 | shaper 先 `stripInline` 剥掉反引号，后置段切器认不出围栏；单字符测试恰好绕过 |
-| 39 | `src/client.tsx` / `src/index.ts` / `src/tts-queue.ts` | 设置页补齐音色、语速、音量、自动朗读、英文跳过；`POST /settings` 即时改运行时；本地保存设置并在重连时回推 | 朗读参数只能改 profile 文件，普通用户无法调 |
+| 39 | `src/client.tsx` / `src/index.ts` / `src/tts-queue.ts` | 设置页补齐音色、语速、音量、自动朗读、英文跳过；`POST /settings` 即时改运行时；本地保存设置并在重连时回推（`.39.3` 已改为 host 持久化，见第 50 行） | 朗读参数只能改 profile 文件，普通用户无法调 |
 | 38 | `src/tts-queue.ts` / `src/index.ts` | SSE 连接预热中文 TTS；按“语言 + 文本”缓存 MP3（32 条 / 12MB LRU），重复句与重播不重复合成 | 首句要等握手；重复句反复请求 TTS |
 | 37 | `src/highlight.ts` | 手动 `wheel` / `touchmove` 后 4 秒暂停自动跟随，避免朗读抢滚动条；停止/播完清理监听 | 用户回看前文时下一句又被拉回当前句 |
 | 36 | `src/highlight.ts` / `src/highlight-settings.ts` / `src/client.tsx` | 高亮 fallback 改为正文内联 span，随段落滚动；默认黄色 60%，设置页可改颜色/透明度；CSS 变量统一 API 与内联路径 | 固定覆盖层滚动时像独立色块；高亮外观不可调 |
@@ -57,6 +57,7 @@
 | 48 | `src/tts-queue.ts` / `src/tts-provider.ts` | 抽出 `TtsProvider`：`EdgeTtsProvider` 默认免费，`OpenAiTtsProvider` 调任意 `/v1/audio/speech`；可串 fallback，主服务 429 时回退 Edge | 免费 Edge 无 SLA；付费/本地服务需要不改队列即可接入 |
 | 47 | `src/index.ts` / `src/client.tsx` | 新增 `tts.*` 配置；`.39.1` 起设置页移除语音服务切换，provider 只在 profile 配置里接 | 中英切两套音色导致句间卡顿；换 TTS 只能改源码 |
 | 49 | `src/index.ts` / `src/client.tsx` | 音色由 host 统一持有：客户端切换时 POST `{voice}` 但不写 localStorage，重连读 host；`.39.2` 恢复 8 个音色并标注中英统一/仅中文/仅英文，默认晓晓 | 两端 localStorage 各自回推，host last-writer-wins，桌面/手机听感不一致 |
+| 50 | `src/index.ts` / `src/client.tsx` / `src/voice-settings-store.ts` | host 新增 `VoiceSettingsStore`：音色、语速、音量、自动朗读、内容来源统一写入 `<profile>/data/dsh-voice/settings.json`，原子替换；客户端完全移除 speech localStorage 与重连回推；启动优先读持久化值 | 音色只存在运行内存，DSH 重启回晓晓；其余设置仍两端各自存、连接时互相覆盖 |
 | 18 | `src/client.tsx` | 麦克风/喇叭/通话按钮统一为 28px 图标按钮，走 `--dsw-alias-*` 令牌；麦克风旁加通话模式开关（本地记忆） | 自绘深色按钮与官方动作栏并列时违和，亮色主题更明显 |
 
 ## 配置

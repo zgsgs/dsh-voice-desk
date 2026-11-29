@@ -85,6 +85,7 @@ for (const [entry, outfile] of [
   ['src/tts-queue.ts', 'lib/tts-queue.js'],
   ['src/tts-provider.ts', 'lib/tts-provider.js'],
   ['src/speech.ts', 'lib/speech.js'],
+  ['src/voice-settings-store.ts', 'lib/voice-settings-store.js'],
 ]) {
   await build({
     entryPoints: [entry],

@@ -3,8 +3,16 @@
 // 1. chunks pass through losslessly
 // 2. sentences reach the TTS queue and are broadcast as voice frames
 // 3. the SSE/cancel/ping routes register
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { apply, Config } from '../lib/index.js'
 import { startFakeTts, fakeTtsConfig } from './helpers/fake-tts-server.mjs'
+
+// Every apply() in this file shares one isolated host state directory, so a
+// settings POST in one apply is visible to the "restarted" apply below.
+const stateDir = mkdtempSync(join(tmpdir(), 'dsh-voice-host-'))
+process.env.DSH_VOICE_STATE_DIR = stateDir
 
 // --- stub ctx ---
 const listeners = new Map()
@@ -153,6 +161,49 @@ console.log('  ok  routes registered')
     throw new Error('settings accepted English skip: ' + body)
   }
   console.log('  ok  /settings applies rate/volume and an allowlisted voice')
+
+  const persisted = JSON.parse(readFileSync(join(stateDir, 'settings.json'), 'utf8'))
+  if (persisted.voice !== 'zh-CN-XiaoyiNeural' || persisted.rate !== 1.2 || persisted.volume !== 80) {
+    throw new Error('settings were not persisted host-side: ' + JSON.stringify(persisted))
+  }
+  if (persisted.autoRead !== false) throw new Error('autoRead was not persisted: ' + JSON.stringify(persisted))
+  console.log('  ok  /settings persists host-side settings')
+
+  // A second apply() is the host restart path: it must adopt the persisted
+  // values instead of falling back to the profile's Xiaoxiao/1.0/auto.
+  const restartRoutes = []
+  const restartCtx = {
+    on() {},
+    effect(fn) {
+      const off = fn()
+      return off ?? (() => {})
+    },
+    webServer: {
+      register(route) {
+        restartRoutes.push(route)
+        return () => {}
+      },
+    },
+  }
+  const restartConfig = {
+    ...JSON.parse(JSON.stringify(config)),
+    basePath: '/restart-voice',
+    reply: { mode: 'auto' },
+  }
+  apply(restartCtx, restartConfig)
+  const restartCfgRoute = restartRoutes.find((r) => r.path === '/restart-voice/config')
+  if (!restartCfgRoute) throw new Error('restart config route missing')
+  let restartBody = ''
+  restartCfgRoute.handler({}, { setHeader() {}, end(s) { restartBody = s } })
+  const restarted = JSON.parse(restartBody)
+  if (restarted.voice !== 'zh-CN-XiaoyiNeural' || restarted.rate !== 1.2 || restarted.volume !== 80) {
+    throw new Error('restart lost persisted speech settings: ' + restartBody)
+  }
+  if (restarted.reply?.mode !== 'manual') {
+    throw new Error('restart lost autoRead=false: ' + restartBody)
+  }
+  console.log('  ok  host restart keeps voice/rate/volume/auto-read')
+
   // Later tap tests expect auto playback; the settings call above switched
   // the runtime to manual on purpose.
   config.reply = { mode: 'auto' }

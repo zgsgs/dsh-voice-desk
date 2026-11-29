@@ -4,6 +4,27 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.39.3] — 2026-11-29
+
+### Fixed
+
+- **音色选择不再随 DSH 重启丢失**：host 新增 `VoiceSettingsStore`，把最近一次合法音色、语速、音量、自动朗读、内容来源写入 `<profile>/data/dsh-voice/settings.json`；启动时优先读取，损坏/版本不符/字段缺失则回退 profile 默认，不再回到晓晓。
+- **其余朗读设置不再两端互相覆盖**：语速、音量、自动朗读、内容来源和音色一样由 host 唯一持有；客户端不再读写 `dsh-voice:speech` localStorage，也不再在连接时把本地旧值回推 host。桌面/手机先后修改时只由最后一次显式修改生效，重连只读 host。
+- 写入采用临时文件 + `rename` 原子替换（权限 `0600`），JSON 带 `version: 1` 与 `updatedAt`；保存失败只记日志，当前运行仍生效，设置接口返回 `persisted: false`。
+
+### Changed
+
+- `POST /settings` 现在同时持久化 voice/rate/volume/autoRead/mode；非法音色仍被 allowlist 拦截并保持当前值。
+- 移除客户端 `hasSavedSpeech` / `syncSavedSpeechSettings` 与旧 localStorage 读写路径；`speechSettings()` 只返回 host 采纳后的内存值。
+
+### Tests
+
+- 新增 `test/voice-settings-store.test.mjs`：缺失文件、原子保存、损坏 JSON、旧版本、字段缺失。
+- `host.integration.test.mjs`：`/settings` 写入文件；第二次 `apply()` 模拟宿主重启后仍读回晓伊/1.15×/75%/manual/read。
+- `client.test.tsx`：改语速/音量/自动朗读/内容来源不再写 localStorage；旧缓存不覆盖 host。
+- `npm test` 客户端 103 例全绿；`node verify-client.mjs` 全绿。
+- 真实 DSH：写晓伊/1.15×/75%/manual/read → 落盘 → 重启到新端口后 `/config` 仍为同一组值。
+
 ## [0.8.2-desk.39.2] — 2026-11-29
 
 ### Added

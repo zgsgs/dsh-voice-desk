@@ -79,9 +79,10 @@ interface HostConfig {
 let cachedConfig: HostConfig | null = null
 
 /* --- runtime speech settings ------------------------------------------------
- * Voice, rate, volume, auto-read and English skipping are host runtime
- * settings; the browser keeps a copy so a host restart can be re-synced on
- * the next connection without touching the host's profile file.
+ * Voice, rate, volume, auto-read, English policy and content mode are host
+ * settings. Every client reads them from `/config` and writes changes through
+ * `/settings`; no browser keeps a copy, so two devices cannot overwrite each
+ * other's values on connect or after a restart.
  */
 export type VoiceCapability = 'both' | 'zh' | 'en'
 export interface VoiceOption {
@@ -129,12 +130,6 @@ export const DEFAULT_SPEECH: SpeechSettings = {
   autoRead: true,
   mode: 'brief',
 }
-/**
- * Voice is host-owned, not per browser: changing it posts to /settings, but
- * the value is never written to localStorage. Otherwise two clients would
- * push different voices and the last connection would win again.
- */
-const SPEECH_KEY = 'dsh-voice:speech'
 let speechOverride: SpeechSettings | null = null
 const speechListeners = new Set<() => void>()
 
@@ -156,40 +151,16 @@ function clampSpeech(
 }
 
 export function speechSettings(): SpeechSettings {
-  if (speechOverride !== null) return speechOverride
-  try {
-    const raw = localStorage.getItem(SPEECH_KEY)
-    if (raw !== null) {
-      const parsed = JSON.parse(raw) as Partial<SpeechSettings>
-      // Voice is intentionally not read back: old localStorage values must
-      // not override the host's current voice.
-      speechOverride = clampSpeech({
-        rate: parsed.rate,
-        volume: parsed.volume,
-        autoRead: parsed.autoRead,
-        mode: parsed.mode,
-      }, DEFAULT_SPEECH)
-      return speechOverride
-    }
-  } catch {
-    // Corrupt JSON / storage disabled: fall through to the defaults.
-  }
-  return { ...DEFAULT_SPEECH }
-}
-
-export function hasSavedSpeech(): boolean {
-  try { return localStorage.getItem(SPEECH_KEY) !== null } catch { return false }
+  return speechOverride === null ? { ...DEFAULT_SPEECH } : speechOverride
 }
 
 export function setSpeechSetting(patch: Partial<SpeechSettings>): void {
   speechOverride = clampSpeech(patch)
-  const { voice: _voice, ...local } = speechOverride
-  try { localStorage.setItem(SPEECH_KEY, JSON.stringify(local)) } catch { /* storage off */ }
   for (const fn of speechListeners) fn()
   scheduleSpeechPush()
 }
 
-/** Switch the host-owned voice. Not persisted locally; other clients read it. */
+/** Switch the host-owned voice. Never persisted in this browser. */
 export function setVoice(voice: string): boolean {
   if (!VOICE_IDS.has(voice)) return false
   speechOverride = { ...speechSettings(), voice }
@@ -227,7 +198,7 @@ export function speechFromHost(c: HostConfig): SpeechSettings {
   })
 }
 
-/** Adopt the host's voice without writing it back to localStorage. */
+/** Adopt the host's values; no browser-side copy is created. */
 export function adoptHostSpeech(c: HostConfig): void {
   speechOverride = speechFromHost(c)
   for (const fn of speechListeners) fn()
@@ -240,7 +211,6 @@ function scheduleSpeechPush(): void {
   if (speechPushTimer !== null) clearTimeout(speechPushTimer)
   speechPushTimer = setTimeout(() => {
     speechPushTimer = null
-    if (!hasSavedSpeech()) return
     const { voice: _voice, ...body } = speechSettings()
     void fetch(apiUrl('/settings'), {
       method: 'POST',
@@ -248,17 +218,6 @@ function scheduleSpeechPush(): void {
       body: JSON.stringify(body),
     }).catch(() => undefined)
   }, 250)
-}
-
-/** On connect, replay browser-saved settings onto a freshly started host. */
-export function syncSavedSpeechSettings(): void {
-  if (!hasSavedSpeech()) return
-  const { voice: _voice, ...body } = speechSettings()
-  void fetch(apiUrl('/settings'), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }).catch(() => undefined)
 }
 
 /* --- composer shortcuts ---------------------------------------------------
@@ -733,7 +692,6 @@ function createAudioEngine(): VoicePanelActions {
     // must not leave the page listening on the default path forever.
     void loadConfig()
       .then(() => {
-        syncSavedSpeechSettings()
         if (source !== null) return
         source = new EventSource(apiUrl('/stream'))
         source.onopen = () => setState({ connected: true })

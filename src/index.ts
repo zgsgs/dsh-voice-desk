@@ -32,6 +32,7 @@ import { readBriefWhenReady, sourceHash } from '@zgsgs/dsh-voice-contract'
 import { SentenceSegmenter, splitSentences } from './segmenter.ts'
 import { TtsQueue, type VoiceFrame } from './tts-queue.ts'
 import { EdgeTtsProvider, OpenAiTtsProvider, type TtsProvider } from './tts-provider.ts'
+import { VoiceSettingsStore, type HostSpeechSettings } from './voice-settings-store.ts'
 import { visualCaption } from './message-text.ts'
 import { buildVoiceBrief, cleanForSpeech, speechForReply, SpeechStreamShaper, type SpeechOptions } from './speech.ts'
 
@@ -106,6 +107,46 @@ export interface AsrRuntimeConfig {
 
 function expandHomePath(value: string): string {
   return value.replace(/^~(?=$|\/)/u, os.homedir())
+}
+
+const RATE_MIN = 0.7
+const RATE_MAX = 1.3
+const VOLUME_MIN = 30
+const VOLUME_MAX = 100
+
+function clampRate(value: number): number {
+  return Math.min(RATE_MAX, Math.max(RATE_MIN, value))
+}
+
+function clampVolume(value: number): number {
+  return Math.min(VOLUME_MAX, Math.max(VOLUME_MIN, Math.round(value)))
+}
+
+/**
+ * Where the host-owned speech settings live.
+ *
+ * Profile-scoped by default, matching the `<profile>/data/<plugin>/` convention
+ * used by the other desktop plugins. Tests and headless runs can override with
+ * `DSH_VOICE_STATE_DIR`.
+ */
+export function resolveVoiceSettingsPath(ctx: Context): string {
+  const override = process.env.DSH_VOICE_STATE_DIR?.trim()
+  if (override) return join(override, 'settings.json')
+  const withServices = ctx as unknown as { get?: (name: string) => unknown }
+  let profile: { dir?: unknown } | undefined
+  try {
+    profile = typeof withServices.get === 'function'
+      ? withServices.get('profileContext') as { dir?: unknown } | undefined
+      : undefined
+  } catch {
+    // A profile service that is not published yet is not fatal; fall through
+    // to the explicit environment paths below.
+  }
+  const profileDir = typeof profile?.dir === 'string' && profile.dir.trim() ? profile.dir.trim() : ''
+  const envProfileDir = process.env.DSH_PROFILE_DIR?.trim() ?? ''
+  const envHome = process.env.DSH_HOME?.trim() ?? ''
+  const baseDir = profileDir || envProfileDir || envHome || join(os.homedir(), '.dsh')
+  return join(baseDir, 'data', 'dsh-voice', 'settings.json')
 }
 
 export interface BriefRuntimeConfig {
@@ -249,10 +290,6 @@ export function apply(ctx: Context, config: Config): void {
   config.voice = (VOICE_IDS as readonly string[]).includes(config.voice) ? config.voice : DEFAULT_VOICE
   config.voiceEn = 'en-US-AriaNeural'
   config.voiceMode = 'single'
-  const initialRate = Number.isFinite(config.rate) ? config.rate : 1
-  const initialVolume = Number.isFinite(config.volume) ? config.volume : 100
-  config.rate = initialRate
-  config.volume = initialVolume
   config.reply = config.reply ?? { mode: 'auto' }
   // Test stubs and older configs may omit `speech`; fall back to the schema
   // defaults instead of crashing the tap.
@@ -263,6 +300,22 @@ export function apply(ctx: Context, config: Config): void {
   }
   // Mixed Chinese/English is always read by the one voice.
   speech.english = 'read'
+
+  // The last settings written from the UI win over the profile defaults. They
+  // live in a host-owned file so a DSH restart no longer resets the voice.
+  const settingsStore = new VoiceSettingsStore(resolveVoiceSettingsPath(ctx))
+  const savedSettings = settingsStore.load()
+  if (savedSettings && (VOICE_IDS as readonly string[]).includes(savedSettings.voice)) {
+    config.voice = savedSettings.voice
+  }
+  const initialRate = savedSettings ? clampRate(savedSettings.rate) : (Number.isFinite(config.rate) ? config.rate : 1)
+  const initialVolume = savedSettings ? clampVolume(savedSettings.volume) : (Number.isFinite(config.volume) ? config.volume : 100)
+  config.rate = initialRate
+  config.volume = initialVolume
+  if (savedSettings) {
+    config.reply = { mode: savedSettings.autoRead ? 'auto' : 'manual' }
+    speech.mode = savedSettings.mode
+  }
   const brief: BriefRuntimeConfig = config.brief ?? {
     source: 'external',
     dir: join(os.homedir(), '.dsh', 'voice-briefs'),
@@ -479,8 +532,8 @@ export function apply(ctx: Context, config: Config): void {
   )
 
   // Runtime voice/rate/volume settings from the plugin settings tab. They are
-  // applied immediately; the client mirrors them to localStorage so a host
-  // restart can be re-synced on the next connection.
+  // applied immediately and persisted host-side; clients never keep a copy to
+  // replay, so two devices cannot overwrite each other's settings on connect.
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
@@ -497,12 +550,8 @@ export function apply(ctx: Context, config: Config): void {
               ? patch.voice
               : config.voice
             const voiceEn = config.voiceEn
-            const rate = typeof patch.rate === 'number'
-              ? Math.min(1.3, Math.max(0.7, patch.rate))
-              : config.rate
-            const volume = typeof patch.volume === 'number'
-              ? Math.min(100, Math.max(30, Math.round(patch.volume)))
-              : config.volume
+            const rate = typeof patch.rate === 'number' ? clampRate(patch.rate) : config.rate
+            const volume = typeof patch.volume === 'number' ? clampVolume(patch.volume) : config.volume
             if (typeof patch.autoRead === 'boolean') {
               config.reply = { mode: patch.autoRead ? 'auto' : 'manual' }
             }
@@ -519,10 +568,28 @@ export function apply(ctx: Context, config: Config): void {
             // TTS backend stays profile-owned; the settings tab no longer
             // switches models per browser.
             queue.updateProsody({ rate, volume })
+            const persisted: HostSpeechSettings = {
+              voice,
+              rate,
+              volume,
+              autoRead: config.reply.mode === 'auto',
+              mode: speech.mode ?? 'brief',
+            }
+            let persistedOk = true
+            try {
+              settingsStore.save(persisted)
+            } catch (error) {
+              persistedOk = false
+              // A read-only profile must not make the UI unusable; the value
+              // stays live for this run and the failure is visible in the log.
+              // eslint-disable-next-line no-console
+              console.warn(`[dsh-voice] could not persist speech settings to ${settingsStore.file}: ${String(error)}`)
+            }
             res.statusCode = 200
             res.setHeader('content-type', 'application/json')
             res.end(JSON.stringify({
               ok: true,
+              persisted: persistedOk,
               settings: {
                 voice,
                 voiceEn,
@@ -530,7 +597,7 @@ export function apply(ctx: Context, config: Config): void {
                 tts: { ...config.tts },
                 rate,
                 volume,
-                autoRead: (config.reply?.mode ?? 'auto') === 'auto',
+                autoRead: config.reply.mode === 'auto',
                 english: speech.english,
                 mode: speech.mode ?? 'brief',
               },

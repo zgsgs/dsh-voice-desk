@@ -879,7 +879,7 @@ describe('VoiceSettings', () => {
     })
   })
 
-  it('changes rate, volume and auto-read, ignoring stale voice fields in storage', () => {
+  it('changes rate, volume and auto-read without writing a browser copy', () => {
     localStorage.setItem('dsh-voice:speech', JSON.stringify({
       voice: 'zh-CN-YunxiNeural',
       voiceEn: 'en-US-JennyNeural',
@@ -901,11 +901,14 @@ describe('VoiceSettings', () => {
       volume: 75,
       autoRead: false,
     })
+    // The stale blob is ignored and never rewritten; the host is the only
+    // source of truth now.
     expect(JSON.parse(localStorage.getItem('dsh-voice:speech') ?? '{}')).toEqual({
-      rate: 1.15,
-      volume: 75,
-      autoRead: false,
-      mode: 'brief',
+      voice: 'zh-CN-YunxiNeural',
+      voiceEn: 'en-US-JennyNeural',
+      voiceMode: 'auto',
+      ttsProvider: 'openai-compatible',
+      ttsBaseUrl: 'http://127.0.0.1:8123/v1',
     })
   })
 
@@ -914,9 +917,10 @@ describe('VoiceSettings', () => {
     expect(speechSettings().mode).toBe('brief')
     fireEvent.click(screen.getByText('朗读原文'))
     expect(speechSettings().mode).toBe('read')
-    expect(JSON.parse(localStorage.getItem('dsh-voice:speech') ?? '{}')).toMatchObject({ mode: 'read' })
+    expect(localStorage.getItem('dsh-voice:speech')).toBeNull()
     fireEvent.click(screen.getByText('语音简报'))
     expect(speechSettings().mode).toBe('brief')
+    expect(localStorage.getItem('dsh-voice:speech')).toBeNull()
   })
 
   it('changes the read-along color and opacity from the settings tab', () => {
