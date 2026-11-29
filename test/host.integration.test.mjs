@@ -33,8 +33,8 @@ const ctx = {
 const SENSE_VOICE_REPO = 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17'
 const config = {
   basePath: '/dsh-voice-api',
-  // Deliberately stale profile value: apply must normalize it to Xiaoxiao.
-  voice: 'zh-CN-YunxiNeural',
+  // Invalid profile value: apply must fall back to the default Xiaoxiao.
+  voice: 'zh-CN-NopeNeural',
   enabled: true,
   cacheDir: '/tmp/dsh-voice-test-cache',
   asr: {
@@ -110,7 +110,7 @@ console.log('  ok  routes registered')
   console.log('  ok  /config returns asr:', parsed.asr.model, '| host:', parsed.asr.modelHost)
   console.log('  ok  /config exposes the press-to-talk hotkey:', parsed.asr.hotkey)
   if (parsed.voice !== 'zh-CN-XiaoxiaoNeural') {
-    throw new Error('config did not normalize the locked voice: ' + body)
+    throw new Error('config did not fall back from an invalid voice: ' + body)
   }
   if (parsed.voiceMode !== 'single' || parsed.tts?.provider !== 'openai-compatible') {
     throw new Error('config route missing single-voice/provider config: ' + body)
@@ -118,7 +118,7 @@ console.log('  ok  routes registered')
   console.log('  ok  /config exposes one voice + provider:', parsed.voiceMode, parsed.tts.provider)
 }
 
-// /settings applies rate/volume/auto, but voice and English are product constants.
+// /settings applies rate/volume/auto and an allowlisted voice; English stays read.
 {
   const route = routes.find((r) => r.path === '/dsh-voice-api/settings')
   const handlers = {}
@@ -133,7 +133,7 @@ console.log('  ok  routes registered')
   }
   route.handler(req, res)
   handlers.data(JSON.stringify({
-    voice: 'zh-CN-YunxiNeural',
+    voice: 'zh-CN-XiaoyiNeural',
     voiceEn: 'en-US-JennyNeural',
     rate: 1.2,
     volume: 80,
@@ -146,13 +146,13 @@ console.log('  ok  routes registered')
   if (!parsed.ok || parsed.settings.rate !== 1.2 || parsed.settings.autoRead !== false) {
     throw new Error('settings response wrong: ' + body)
   }
-  if (parsed.settings.voice !== 'zh-CN-XiaoxiaoNeural') {
-    throw new Error('settings accepted a non-Xiaoxiao voice: ' + body)
+  if (parsed.settings.voice !== 'zh-CN-XiaoyiNeural') {
+    throw new Error('settings rejected an allowlisted voice: ' + body)
   }
   if (parsed.settings.english !== 'read') {
     throw new Error('settings accepted English skip: ' + body)
   }
-  console.log('  ok  /settings applies rate/volume and locks voice to Xiaoxiao')
+  console.log('  ok  /settings applies rate/volume and an allowlisted voice')
   // Later tap tests expect auto playback; the settings call above switched
   // the runtime to manual on purpose.
   config.reply = { mode: 'auto' }

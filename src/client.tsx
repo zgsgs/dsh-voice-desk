@@ -83,7 +83,39 @@ let cachedConfig: HostConfig | null = null
  * settings; the browser keeps a copy so a host restart can be re-synced on
  * the next connection without touching the host's profile file.
  */
+export type VoiceCapability = 'both' | 'zh' | 'en'
+export interface VoiceOption {
+  id: string
+  label: string
+  capability: VoiceCapability
+}
+export const VOICE_CAPABILITY_LABEL: Record<VoiceCapability, string> = {
+  both: '中英统一',
+  zh: '仅中文',
+  en: '仅英文',
+}
+/** Keep the capability labels next to the voice, so users pick knowingly. */
+export const VOICE_OPTIONS: VoiceOption[] = [
+  { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 女声', capability: 'both' },
+  { id: 'zh-CN-XiaoyiNeural', label: '晓伊 · 女声', capability: 'both' },
+  { id: 'zh-CN-YunxiNeural', label: '云希 · 男声', capability: 'both' },
+  { id: 'zh-CN-YunjianNeural', label: '云健 · 男声', capability: 'both' },
+  { id: 'zh-CN-YunyangNeural', label: '云扬 · 男声', capability: 'zh' },
+  { id: 'en-US-AriaNeural', label: 'Aria · 女声', capability: 'en' },
+  { id: 'en-US-JennyNeural', label: 'Jenny · 女声', capability: 'en' },
+  { id: 'en-US-GuyNeural', label: 'Guy · 男声', capability: 'en' },
+]
+export const DEFAULT_VOICE = 'zh-CN-XiaoxiaoNeural'
+/** Short note under the picker; mixed replies need a `both` voice. */
+export const VOICE_CAPABILITY_HINT: Record<VoiceCapability, string> = {
+  both: '一个音色读完整中英混排，英文会带中文口音。',
+  zh: '只适合中文；英文单词可能读不出或口音很重。',
+  en: '只适合英文；中文内容可能读不出。',
+}
+const VOICE_IDS = new Set(VOICE_OPTIONS.map((v) => v.id))
+
 export interface SpeechSettings {
+  voice: string
   rate: number
   volume: number
   autoRead: boolean
@@ -91,13 +123,17 @@ export interface SpeechSettings {
   mode: 'brief' | 'read'
 }
 export const DEFAULT_SPEECH: SpeechSettings = {
+  voice: DEFAULT_VOICE,
   rate: 1,
   volume: 100,
   autoRead: true,
   mode: 'brief',
 }
-/** Product constant; the host also enforces it, so two clients cannot differ. */
-export const FIXED_VOICE = 'zh-CN-XiaoxiaoNeural'
+/**
+ * Voice is host-owned, not per browser: changing it posts to /settings, but
+ * the value is never written to localStorage. Otherwise two clients would
+ * push different voices and the last connection would win again.
+ */
 const SPEECH_KEY = 'dsh-voice:speech'
 let speechOverride: SpeechSettings | null = null
 const speechListeners = new Set<() => void>()
@@ -107,6 +143,7 @@ function clampSpeech(
   base: SpeechSettings = speechOverride ?? DEFAULT_SPEECH,
 ): SpeechSettings {
   return {
+    voice: typeof patch.voice === 'string' && VOICE_IDS.has(patch.voice) ? patch.voice : base.voice,
     rate: typeof patch.rate === 'number'
       ? Math.min(1.3, Math.max(0.7, patch.rate))
       : base.rate,
@@ -124,7 +161,14 @@ export function speechSettings(): SpeechSettings {
     const raw = localStorage.getItem(SPEECH_KEY)
     if (raw !== null) {
       const parsed = JSON.parse(raw) as Partial<SpeechSettings>
-      speechOverride = clampSpeech(parsed, DEFAULT_SPEECH)
+      // Voice is intentionally not read back: old localStorage values must
+      // not override the host's current voice.
+      speechOverride = clampSpeech({
+        rate: parsed.rate,
+        volume: parsed.volume,
+        autoRead: parsed.autoRead,
+        mode: parsed.mode,
+      }, DEFAULT_SPEECH)
       return speechOverride
     }
   } catch {
@@ -139,9 +183,23 @@ export function hasSavedSpeech(): boolean {
 
 export function setSpeechSetting(patch: Partial<SpeechSettings>): void {
   speechOverride = clampSpeech(patch)
-  try { localStorage.setItem(SPEECH_KEY, JSON.stringify(speechOverride)) } catch { /* storage off */ }
+  const { voice: _voice, ...local } = speechOverride
+  try { localStorage.setItem(SPEECH_KEY, JSON.stringify(local)) } catch { /* storage off */ }
   for (const fn of speechListeners) fn()
   scheduleSpeechPush()
+}
+
+/** Switch the host-owned voice. Not persisted locally; other clients read it. */
+export function setVoice(voice: string): boolean {
+  if (!VOICE_IDS.has(voice)) return false
+  speechOverride = { ...speechSettings(), voice }
+  for (const fn of speechListeners) fn()
+  void fetch(apiUrl('/settings'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ voice }),
+  }).catch(() => undefined)
+  return true
 }
 
 export function subscribeSpeech(fn: () => void): () => void {
@@ -161,11 +219,18 @@ export function __resetSpeechCache(): void {
 /** Host /config values -> settings shape; missing fields keep defaults. */
 export function speechFromHost(c: HostConfig): SpeechSettings {
   return clampSpeech({
+    voice: c.voice,
     rate: c.rate,
     volume: c.volume,
     autoRead: c.reply?.mode !== 'manual',
     mode: c.speech?.mode,
   })
+}
+
+/** Adopt the host's voice without writing it back to localStorage. */
+export function adoptHostSpeech(c: HostConfig): void {
+  speechOverride = speechFromHost(c)
+  for (const fn of speechListeners) fn()
 }
 
 let speechPushTimer: ReturnType<typeof setTimeout> | null = null
@@ -176,7 +241,7 @@ function scheduleSpeechPush(): void {
   speechPushTimer = setTimeout(() => {
     speechPushTimer = null
     if (!hasSavedSpeech()) return
-    const body = speechSettings()
+    const { voice: _voice, ...body } = speechSettings()
     void fetch(apiUrl('/settings'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -188,7 +253,7 @@ function scheduleSpeechPush(): void {
 /** On connect, replay browser-saved settings onto a freshly started host. */
 export function syncSavedSpeechSettings(): void {
   if (!hasSavedSpeech()) return
-  const body = speechSettings()
+  const { voice: _voice, ...body } = speechSettings()
   void fetch(apiUrl('/settings'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -765,7 +830,6 @@ export function VoiceSettings(): React.ReactElement {
   const [capturing, setCapturing] = useState<keyof ShortcutSettings | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
   const [speechError, setSpeechError] = useState<string | null>(null)
-  const [hadSavedSpeech] = useState(() => hasSavedSpeech())
   useEffect(() => {
     const sync = (): void => setKeysState(shortcutSettings())
     sync()
@@ -785,17 +849,18 @@ export function VoiceSettings(): React.ReactElement {
     return subscribeSpeech(sync)
   }, [])
   useEffect(() => {
-    if (hadSavedSpeech) return
+    // Always read the host: voice is host-owned, so a saved local rate/volume
+    // must not pin this page to an old voice.
     let cancelled = false
     loadConfig()
       .then((c) => {
-        if (!cancelled) setSpeechState(speechFromHost(c))
+        if (!cancelled) adoptHostSpeech(c)
       })
       .catch(() => {
         if (!cancelled) setSpeechError('无法读取宿主朗读设置，当前使用本地默认值')
       })
     return () => { cancelled = true }
-  }, [hadSavedSpeech])
+  }, [])
 
   // Capture the next physical key while a row is armed. Capture phase keeps
   // the composer's own shortcut listener from seeing this key first.
@@ -829,6 +894,7 @@ export function VoiceSettings(): React.ReactElement {
     setSpeechSetting(patch)
     setSpeechError(null)
   }
+  const selectedVoice = VOICE_OPTIONS.find((v) => v.id === speech.voice) ?? VOICE_OPTIONS[0]
   return (
     <section className="dshv-settings" aria-label="语音回复">
       <p className="dshv-settings-desc">
@@ -904,9 +970,26 @@ export function VoiceSettings(): React.ReactElement {
           {speechError === null ? null : <div className="dshv-setting-error" role="alert">{speechError}</div>}
         </div>
         <div className="dshv-speech-controls">
-          <div className="dshv-speech-row dshv-speech-row-wide">
+          <label className="dshv-speech-row dshv-speech-row-wide">
             <span>音色</span>
-            <span className="dshv-speech-fixed" aria-label="朗读音色">晓晓 · 女声（中英统一）</span>
+            <select
+              className="dshv-speech-select"
+              aria-label="朗读音色"
+              value={speech.voice}
+              onChange={(e) => {
+                if (!setVoice(e.target.value)) setSpeechError('这个音色不可用，请换一个')
+                else setSpeechError(null)
+              }}
+            >
+              {VOICE_OPTIONS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label} · {VOICE_CAPABILITY_LABEL[v.capability]}{v.id === DEFAULT_VOICE ? '（默认）' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="dshv-speech-capability" role="note">
+            {selectedVoice.label}：{VOICE_CAPABILITY_HINT[selectedVoice.capability]}
           </div>
           <label className="dshv-speech-row">
             <span>语速</span>
@@ -1190,7 +1273,7 @@ const UI_CSS = `
 .dshv-speech-row-wide { grid-column: 1 / -1 }
 .dshv-speech-range { flex: 1; min-width: 40px; accent-color: var(--dsw-alias-state-business-primary, #4d6bfe) }
 .dshv-speech-value { min-width: 42px; text-align: right; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8b949e); font-variant-numeric: tabular-nums }
-.dshv-speech-fixed { font-size: 12px; color: var(--dsw-alias-label-secondary, #c9d1d9); white-space: nowrap }
+.dshv-speech-capability { grid-column: 1 / -1; margin: -2px 0 2px 72px; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-tertiary, #8b949e) }
 .dshv-speech-toggles { grid-column: 1 / -1 }
 @media (max-width: 620px) {
   .dshv-speech-controls { grid-template-columns: 1fr }

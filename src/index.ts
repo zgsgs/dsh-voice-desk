@@ -41,8 +41,19 @@ import { buildVoiceBrief, cleanForSpeech, speechForReply, SpeechStreamShaper, ty
  */
 export const name = 'voice'
 
-/** One voice for the whole product: no per-client or per-language choice. */
-export const LOCKED_VOICE = 'zh-CN-XiaoxiaoNeural'
+/** Product default; a user can pick another voice from the allowlist. */
+export const DEFAULT_VOICE = 'zh-CN-XiaoxiaoNeural'
+/** Built-in Edge voices the settings UI may select; unknown values fall back. */
+export const VOICE_IDS = [
+  'zh-CN-XiaoxiaoNeural',
+  'zh-CN-XiaoyiNeural',
+  'zh-CN-YunxiNeural',
+  'zh-CN-YunjianNeural',
+  'zh-CN-YunyangNeural',
+  'en-US-AriaNeural',
+  'en-US-JennyNeural',
+  'en-US-GuyNeural',
+] as const
 // Host-side queue, exported for the regression tests that drive the tap.
 export { TtsQueue } from './tts-queue.js'
 
@@ -233,9 +244,9 @@ export function apply(ctx: Context, config: Config): void {
   const clients = new Set<(frame: VoiceFrame) => void>()
   // Older profiles and test stubs may omit these; normalize once so the
   // settings endpoint and the queue always see concrete values.
-  // Host is the single source of truth: old profile values and browser
-  // overrides cannot bring back a second voice.
-  config.voice = LOCKED_VOICE
+  // Host is the single source of truth: unknown/old values fall back to the
+  // product default, so stale profile values cannot bring back a bad voice.
+  config.voice = (VOICE_IDS as readonly string[]).includes(config.voice) ? config.voice : DEFAULT_VOICE
   config.voiceEn = 'en-US-AriaNeural'
   config.voiceMode = 'single'
   const initialRate = Number.isFinite(config.rate) ? config.rate : 1
@@ -300,6 +311,8 @@ export function apply(ctx: Context, config: Config): void {
       ? config.tts.voice || config.voice
       : config.voice,
   })
+  /** Last voice applied to the queue; avoids reopening the socket on no-op. */
+  let queueVoice = config.voice
   const unsubscribe = queue.subscribe((frame) => {
     for (const send of clients) {
       try {
@@ -478,9 +491,11 @@ export function apply(ctx: Context, config: Config): void {
         req.on('end', () => {
           try {
             const patch = JSON.parse(body || '{}') as Record<string, unknown>
-            // Voice is a product constant now. Ignore browser-supplied
-            // voice/voiceEn/voiceMode so two clients cannot fight over it.
-            const voice = LOCKED_VOICE
+            // Voice is host-owned. A client may switch it explicitly, but
+            // cannot reintroduce a second English voice or auto mode.
+            const voice = typeof patch.voice === 'string' && (VOICE_IDS as readonly string[]).includes(patch.voice)
+              ? patch.voice
+              : config.voice
             const voiceEn = config.voiceEn
             const rate = typeof patch.rate === 'number'
               ? Math.min(1.3, Math.max(0.7, patch.rate))
@@ -496,6 +511,11 @@ export function apply(ctx: Context, config: Config): void {
             }
             config.rate = rate
             config.volume = volume
+            if (voice !== queueVoice) {
+              queueVoice = voice
+              queue.updateVoices(voice, voiceEn)
+              config.voice = voice
+            }
             // TTS backend stays profile-owned; the settings tab no longer
             // switches models per browser.
             queue.updateProsody({ rate, volume })

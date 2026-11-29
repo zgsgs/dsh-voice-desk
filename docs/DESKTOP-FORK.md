@@ -56,7 +56,7 @@
 | 19 | `src/client.tsx` / `src/highlight.ts` | 移除助手动作栏朗读按钮；改为播放时用 CSS Custom Highlight 高亮正文当前句 | 喇叭图标夹在官方动作栏里违和，用户要“读哪句看得见” |
 | 48 | `src/tts-queue.ts` / `src/tts-provider.ts` | 抽出 `TtsProvider`：`EdgeTtsProvider` 默认免费，`OpenAiTtsProvider` 调任意 `/v1/audio/speech`；可串 fallback，主服务 429 时回退 Edge | 免费 Edge 无 SLA；付费/本地服务需要不改队列即可接入 |
 | 47 | `src/index.ts` / `src/client.tsx` | 新增 `tts.*` 配置；`.39.1` 起设置页移除语音服务切换，provider 只在 profile 配置里接 | 中英切两套音色导致句间卡顿；换 TTS 只能改源码 |
-| 49 | `src/index.ts` / `src/client.tsx` | 音色锁死为晓晓：host 忽略客户端 `voice/voiceEn/voiceMode/tts` 回推，客户端不再持久化音色；设置页移除多音色、英文音色、语音服务、英文跳过 | 两端 localStorage 各自回推，host last-writer-wins，桌面/手机听感不一致 |
+| 49 | `src/index.ts` / `src/client.tsx` | 音色由 host 统一持有：客户端切换时 POST `{voice}` 但不写 localStorage，重连读 host；`.39.2` 恢复 8 个音色并标注中英统一/仅中文/仅英文，默认晓晓 | 两端 localStorage 各自回推，host last-writer-wins，桌面/手机听感不一致 |
 | 18 | `src/client.tsx` | 麦克风/喇叭/通话按钮统一为 28px 图标按钮，走 `--dsw-alias-*` 令牌；麦克风旁加通话模式开关（本地记忆） | 自绘深色按钮与官方动作栏并列时违和，亮色主题更明显 |
 
 ## 配置
@@ -68,7 +68,7 @@
   config:
     basePath: /dsh-voice-api
     enabled: true
-    voice: zh-CN-XiaoxiaoNeural   # 固定；其他值会被忽略
+    voice: zh-CN-XiaoxiaoNeural   # 默认；设置页可换，host 统一保存
     asr:
       modelHost: https://hf-mirror.com
       autoSend: true

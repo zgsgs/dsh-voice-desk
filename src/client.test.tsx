@@ -848,13 +848,35 @@ describe('VoiceSettings', () => {
     expect(screen.getByRole('alert').textContent).toContain('占用')
   })
 
-  it('locks the voice to Xiaoxiao and removes every other voice control', () => {
+  it('offers labelled voices, defaults to Xiaoxiao, and drops the old selectors', () => {
     render(<VoiceSettings />)
-    expect(screen.getByLabelText('朗读音色').textContent).toContain('晓晓')
-    expect(screen.queryByLabelText('中英音色')).toBeNull()
+    const select = screen.getByLabelText('朗读音色') as HTMLSelectElement
+    expect(select.value).toBe('zh-CN-XiaoxiaoNeural')
+    const options = Array.from(select.options).map((o) => o.textContent ?? '')
+    expect(options).toHaveLength(8)
+    expect(options.join('|')).toContain('中英统一')
+    expect(options.join('|')).toContain('仅中文')
+    expect(options.join('|')).toContain('仅英文')
+    expect(options[0]).toContain('晓晓')
+    expect(options[0]).toContain('默认')
+    expect(screen.getByRole('note').textContent).toContain('中英混排')
     expect(screen.queryByLabelText('英文音色')).toBeNull()
     expect(screen.queryByLabelText('语音服务')).toBeNull()
     expect(screen.queryByText('跳过英文')).toBeNull()
+  })
+
+  it('switches the host-owned voice without writing it to localStorage', async () => {
+    render(<VoiceSettings />)
+    const select = screen.getByLabelText('朗读音色') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'zh-CN-YunxiNeural' } })
+    expect(speechSettings().voice).toBe('zh-CN-YunxiNeural')
+    expect(localStorage.getItem('dsh-voice:speech')).toBeNull()
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith('/dsh-voice-api/settings', expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ voice: 'zh-CN-YunxiNeural' }),
+      }))
+    })
   })
 
   it('changes rate, volume and auto-read, ignoring stale voice fields in storage', () => {
@@ -863,7 +885,7 @@ describe('VoiceSettings', () => {
       voiceEn: 'en-US-JennyNeural',
       voiceMode: 'auto',
       ttsProvider: 'openai-compatible',
-      voiceBaseUrl: 'http://127.0.0.1:8123/v1',
+      ttsBaseUrl: 'http://127.0.0.1:8123/v1',
     }))
     __resetSpeechCache()
     render(<VoiceSettings />)
@@ -874,6 +896,7 @@ describe('VoiceSettings', () => {
     expect(screen.getByText('1.15×')).toBeTruthy()
     expect(screen.getByText('75%')).toBeTruthy()
     expect(speechSettings()).toMatchObject({
+      voice: 'zh-CN-XiaoxiaoNeural',
       rate: 1.15,
       volume: 75,
       autoRead: false,

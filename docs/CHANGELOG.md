@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.39.2] — 2026-11-29
+
+### Added
+
+- **音色多选回归**：设置页恢复音色选择，默认 `zh-CN-XiaoxiaoNeural`；选项直接标注语言能力：`中英统一`（晓晓/晓伊/云希/云健）、`仅中文`（云扬）、`仅英文`（Aria/Jenny/Guy）。
+- 选择器下方跟一条随选中音色变化的说明：中英统一可整段读混排、仅中文/仅英文在另一种语言上可能读不出或口音很重。
+
+### Fixed
+
+- 音色仍由 host 统一持有：切换时 `POST /settings { voice }` 即时生效，但客户端**不把 voice 写入 localStorage**，页面重连始终读 host，避免回到两端 last-writer-wins。
+- `POST /settings` 对音色做 allowlist 校验，未知/旧值回落到晓晓；`voiceEn` 与 `auto` 仍不恢复，英文继续由同一个音色读。
+- 客户端挂载时无条件 `adoptHostSpeech()`，旧的本地音色缓存不会再盖住 host。
+
+### Tests
+
+- `client.test.tsx`：8 个音色选项、默认晓晓、三种能力标签、切换只 POST 不落 localStorage；旧 localStorage 云希/auto/OpenAI 字段被忽略。
+- `host.integration.test.mjs`：非法 profile 音色回落晓晓；`/settings` 接受 allowlist 内的晓伊，仍拒绝 `english: skip`。
+- `npm test` 103 例全绿；`node verify-client.mjs` 全绿。
+
 ## [0.8.2-desk.39.1] — 2026-11-29
 
 ### Fixed
