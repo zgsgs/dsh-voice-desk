@@ -111,6 +111,12 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.10.0-desk.3
+
+- 朗读高亮只在当前助手回复的 `data-chat-turn` 内搜索：自动朗读取最新 turn；单条重播按 `messageId` 找到对应 turn。
+- 用户文本 `data-message-bubble` 始终排除。朗读句只在用户提示词的图片 title 里存在时不再误标，找不到就保持无高亮。
+- 播放结束/跳过/断开/序号回退同时清除重播 pin 与顺序游标。
+
 ## 0.10.0-desk.2
 
 - 朗读高亮按 `sessionId + seq` 顺序匹配：每帧只从上一帧结束位置向后找，不再对整页取 `lastIndexOf`；重复短词不会再跳到后文再弹回。

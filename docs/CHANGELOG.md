@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.10.0-desk.3] — 2026-11-30
+
+### Fixed
+- **朗读高亮不再跳到用户提示词**：搜索从整页 `document.body` 收窄到当前朗读的助手回复 `data-chat-turn`；自动朗读取最新 turn，单条重播按 `messageId` 定位对应 turn，找不到就不标，不回退整页。
+- 始终跳过 `data-message-bubble` 的用户文本。图片 title 只存在于用户原始 Markdown、助手渲染区没有可见文字时，不再误标到提示词。
+- 重播期间把 `messageId` 传给高亮匹配；播放结束、跳过、断开或序号回退时清除 pin 与顺序游标。
+
+### Tests
+- `highlight.test.ts` 新增两组回归：提示词独有的图片 title 不得被标；自动朗读只标最新 turn，单条重播只标对应 `messageId` 的旧 turn。
+- `npm run build`、`npm test` 全绿：host 19 组、client 107 例。
+
 ## [0.10.0-desk.2] — 2026-11-30
 
 ### Fixed

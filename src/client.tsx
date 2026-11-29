@@ -461,6 +461,7 @@ export function apply(ctx: any): void {
     const { text, raw } = messageText(sessionId, messageId)
     if (text === '') return
     __clearFrameClaims()
+    replayMessageId = messageId
     pinnedReply = { sessionId, messageId }
     setActiveReply({ sessionId, messageId })
     // If synthesis produces no audio (provider down), drop the spinner-ish
@@ -603,6 +604,8 @@ function ensureAudioCtx(): AudioContext {
  * the cost of dropping it is far lower than reading the whole reply twice.
  */
 const claimedFrames = new Map<string, number>()
+/** Message pinned by the per-message replay button; null for auto playback. */
+let replayMessageId: string | null = null
 const CLAIM_DUPLICATE_WINDOW_MS = 4_000
 const CLAIM_TTL_MS = 30_000
 
@@ -666,6 +669,7 @@ function createAudioEngine(): VoicePanelActions {
     if (!frame) {
       clearSpokenHighlight()
       resetSpokenCursor()
+      replayMessageId = null
       setState({ playing: false, caption: null, sessionId: null })
       return
     }
@@ -687,7 +691,11 @@ function createAudioEngine(): VoicePanelActions {
     // Follow the spoken audio, not the synthesis order: the host may render a
     // sentence several seconds ahead of playback.
     try {
-      if (!highlightSpokenText(document.body, frame.text, { sessionId: frame.sessionId, seq: frame.seq })) {
+      if (!highlightSpokenText(document.body, frame.text, {
+        sessionId: frame.sessionId,
+        seq: frame.seq,
+        messageId: replayMessageId ?? undefined,
+      })) {
         clearSpokenHighlight()
       }
     } catch {
@@ -735,6 +743,7 @@ function createAudioEngine(): VoicePanelActions {
   const disconnect = (): void => {
     clearSpokenHighlight()
     resetSpokenCursor()
+    replayMessageId = null
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
@@ -748,6 +757,7 @@ function createAudioEngine(): VoicePanelActions {
     queue.length = 0
     clearSpokenHighlight()
     resetSpokenCursor()
+    replayMessageId = null
     audio.pause()
     try {
       audio.removeAttribute('src')

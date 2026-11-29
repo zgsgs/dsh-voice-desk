@@ -141,6 +141,38 @@ describe('highlight lifecycle', () => {
     clearSpokenHighlight()
   })
 
+  it('never paints the reader prompt when the spoken phrase only exists there', () => {
+    document.body.innerHTML =
+      '<div data-chat-turn="1">' +
+      '<div data-chat-node-key="user:1"><div data-message-bubble>![趋势图](x.png "趋势图：下半年回升")</div></div>' +
+      '<div data-chat-node-key="assistant:1"><p>语音测试</p><p>正文继续</p></div>' +
+      '</div>'
+    const frame = { sessionId: 'turn-1', seq: 0 }
+    expect(highlightSpokenText(document.body, '趋势图：下半年回升', frame)).toBe(false)
+    expect(document.querySelector('.dshv-speaking-inline')).toBeNull()
+    expect(highlightSpokenText(document.body, '语音测试', frame)).toBe(true)
+    expect(document.querySelector('.dshv-speaking-inline')!.closest('[data-chat-node-key]')!.getAttribute('data-chat-node-key')).toBe('assistant:1')
+  })
+
+  it('scopes auto playback to the newest turn and manual replay to its message', () => {
+    document.body.innerHTML =
+      '<div data-chat-turn="1">' +
+      '<div data-chat-node-key="user:1"><div data-message-bubble>旧问题</div></div>' +
+      '<div data-chat-node-key="assistant:old"><p>旧回复已发布</p></div>' +
+      '</div>' +
+      '<div data-chat-turn="2">' +
+      '<div data-chat-node-key="user:2"><div data-message-bubble>已发布</div></div>' +
+      '<div data-chat-node-key="assistant:new"><p>新回复已发布</p></div>' +
+      '</div>'
+    const nodeKey = () => document.querySelector('.dshv-speaking-inline')!.closest('[data-chat-node-key]')!.getAttribute('data-chat-node-key')
+    expect(highlightSpokenText(document.body, '已发布', { sessionId: 's', seq: 0 })).toBe(true)
+    expect(nodeKey()).toBe('assistant:new')
+    clearSpokenHighlight()
+    expect(highlightSpokenText(document.body, '已发布', { sessionId: 's', seq: 0, messageId: 'assistant:old' })).toBe(true)
+    expect(nodeKey()).toBe('assistant:old')
+    clearSpokenHighlight()
+  })
+
   it('scrolls a fully off-screen sentence into view', () => {
     const rectDesc = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
     const scrollDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')

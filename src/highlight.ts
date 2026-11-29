@@ -41,11 +41,15 @@ export interface SpokenMatch {
 export interface SpokenFrame {
   sessionId: string
   seq: number
+  /** Assistant message being replayed; omit for auto playback (newest reply). */
+  messageId?: string
 }
 
 interface SpeechCursor {
   sessionId: string
   seq: number
+  /** '' for auto playback, otherwise the pinned assistant message. */
+  scope: string
   /** Normalized offset immediately after the last matched sentence. */
   end: number
 }
@@ -69,8 +73,11 @@ function isSkipped(node: Node): boolean {
       const e = el as Element
       if (SKIP_TAGS.has(e.tagName)) return true
       // Our own highlight wrappers/caption must never be highlighted, and neither should
-      // the composer where the user's draft repeats the same words.
+      // the composer where the user's draft repeats the same words. Most importantly,
+      // never paint the reader's own prompt: DSH keeps user text in a bubble, and a
+      // spoken image title may exist there but not in the rendered assistant reply.
       if (e.hasAttribute('data-dshv') || e.classList.contains('dshv-panel')) return true
+      if (e.hasAttribute('data-message-bubble')) return true
     }
     el = el.parentNode
   }
@@ -281,31 +288,69 @@ export function resetSpokenCursor(): void {
   speechCursor = null
 }
 
+/**
+ * Narrow the search to one assistant turn. DSH keeps the user's prompt and the
+ * reply in the same turn, so a spoken image title may only exist in the prompt
+ * (raw Markdown) and never in the rendered reply; searching the whole page then
+ * paints the reader's own words. Auto playback uses the newest turn; a manual
+ * replay uses the turn that owns that message id.
+ */
+function resolveSpeechRoot(root: Node, messageId?: string): Node | null {
+  if (typeof (root as Element).querySelectorAll !== 'function') return root
+  const scope = root as ParentNode
+  if (messageId !== undefined) {
+    const nodes = scope.querySelectorAll('[data-chat-node-key]')
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const node = nodes[i]
+      if (!(node instanceof Element) || !node.dataset.chatNodeKey?.includes(messageId)) continue
+      const turn = node.closest('[data-chat-turn]')
+      return turn ?? node
+    }
+    // The pinned message is virtualized away or already replaced: do not fall
+    // back to the page, or the highlight lands on a newer/older duplicate.
+    return null
+  }
+  const turns = scope.querySelectorAll('[data-chat-turn]')
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i]
+    if (!(turn instanceof Element)) continue
+    if (turn.hasAttribute('hidden') || turn.closest('[hidden], [data-turn-process-hidden]') !== null) continue
+    return turn
+  }
+  return root
+}
+
 function locateSpokenText(root: Node, text: string, frame?: SpokenFrame): SpokenMatch | null {
   if (frame === undefined) return findSpokenMatch(root, text)
+  const scoped = resolveSpeechRoot(root, frame.messageId)
+  if (scoped === null) return null
   const previous = speechCursor
+  const scope = frame.messageId ?? ''
   const sessionChanged = previous === null || previous.sessionId !== frame.sessionId
+  const scopeChanged = previous !== null && previous.scope !== scope
   const sequenceRestarted = previous !== null && frame.seq <= previous.seq
-  if (sessionChanged || sequenceRestarted) {
+  if (sessionChanged || scopeChanged || sequenceRestarted) {
     // Start of a new playback: anchor on the newest occurrence of the first
-    // sentence, then move forward from there.
-    const match = findSpokenMatch(root, text)
+    // sentence inside this turn, then move forward from there.
+    const match = findSpokenMatch(scoped, text)
     if (match !== null) speechCursor = {
       sessionId: frame.sessionId,
       seq: frame.seq,
+      scope,
       end: match.start + match.length,
     }
     return match
   }
-  let match = findSpokenMatch(root, text, previous.end)
+  let match = findSpokenMatch(scoped, text, previous.end)
   if (match === null) {
     // The transcript was re-rendered (or the cursor belongs to an older turn).
     // Re-anchor once instead of leaving the highlight stuck behind.
-    match = findSpokenMatch(root, text)
+    match = findSpokenMatch(scoped, text)
     if (match !== null) {
       speechCursor = {
         sessionId: frame.sessionId,
         seq: frame.seq,
+        scope,
         end: match.start + match.length,
       }
       return match
@@ -315,6 +360,7 @@ function locateSpokenText(root: Node, text: string, frame?: SpokenFrame): Spoken
   speechCursor = {
     sessionId: frame.sessionId,
     seq: frame.seq,
+    scope,
     end: match.start + match.length,
   }
   return match
