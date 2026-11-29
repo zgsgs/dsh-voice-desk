@@ -3,7 +3,7 @@
 // 1. chunks pass through losslessly
 // 2. sentences reach the TTS queue and are broadcast as voice frames
 // 3. the SSE/cancel/ping routes register
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, Config } from '../lib/index.js'
@@ -169,6 +169,33 @@ console.log('  ok  routes registered')
   if (persisted.autoRead !== false) throw new Error('autoRead was not persisted: ' + JSON.stringify(persisted))
   console.log('  ok  /settings persists host-side settings')
 
+  // A removed one-language voice must not be accepted, even if an old client
+  // still has it in its dropdown.
+  {
+    const handlers2 = {}
+    const req2 = { on(ev, fn) { handlers2[ev] = fn; return req2 } }
+    let status2 = 0
+    let body2 = ''
+    const res2 = {
+      set statusCode(v) { status2 = v },
+      get statusCode() { return status2 },
+      setHeader() {},
+      end(s) { body2 = s ?? '' },
+    }
+    route.handler(req2, res2)
+    handlers2.data(JSON.stringify({ voice: 'en-US-AriaNeural' }))
+    handlers2.end()
+    const parsed2 = JSON.parse(body2)
+    if (status2 !== 200 || parsed2.settings.voice !== 'zh-CN-XiaoyiNeural') {
+      throw new Error('removed voice was accepted: ' + body2)
+    }
+    const afterInvalid = JSON.parse(readFileSync(join(stateDir, 'settings.json'), 'utf8'))
+    if (afterInvalid.voice !== 'zh-CN-XiaoyiNeural') {
+      throw new Error('removed voice changed persisted settings: ' + JSON.stringify(afterInvalid))
+    }
+    console.log('  ok  /settings ignores removed one-language voices')
+  }
+
   // A second apply() is the host restart path: it must adopt the persisted
   // values instead of falling back to the profile's Xiaoxiao/1.0/auto.
   const restartRoutes = []
@@ -203,6 +230,52 @@ console.log('  ok  routes registered')
     throw new Error('restart lost autoRead=false: ' + restartBody)
   }
   console.log('  ok  host restart keeps voice/rate/volume/auto-read')
+
+  // A settings file written before the one-language voices were removed must
+  // fall back to Xiaoxiao and be repaired on disk, not keep an unusable voice.
+  const legacyDir = mkdtempSync(join(tmpdir(), 'dsh-voice-legacy-'))
+  writeFileSync(join(legacyDir, 'settings.json'), JSON.stringify({
+    version: 1,
+    voice: 'en-US-AriaNeural',
+    rate: 1,
+    volume: 100,
+    autoRead: true,
+    mode: 'brief',
+    updatedAt: '2026-11-29T00:00:00.000Z',
+  }, null, 2))
+  process.env.DSH_VOICE_STATE_DIR = legacyDir
+  try {
+    const legacyRoutes = []
+    const legacyCtx = {
+      on() {},
+      effect(fn) {
+        const off = fn()
+        return off ?? (() => {})
+      },
+      webServer: {
+        register(route) {
+          legacyRoutes.push(route)
+          return () => {}
+        },
+      },
+    }
+    apply(legacyCtx, { ...JSON.parse(JSON.stringify(config)), basePath: '/legacy-voice', enabled: false })
+    const legacyCfgRoute = legacyRoutes.find((r) => r.path === '/legacy-voice/config')
+    if (!legacyCfgRoute) throw new Error('legacy config route missing')
+    let legacyBody = ''
+    legacyCfgRoute.handler({}, { setHeader() {}, end(s) { legacyBody = s } })
+    const legacyConfig = JSON.parse(legacyBody)
+    if (legacyConfig.voice !== 'zh-CN-XiaoxiaoNeural') {
+      throw new Error('removed legacy voice was not replaced: ' + legacyBody)
+    }
+    const repaired = JSON.parse(readFileSync(join(legacyDir, 'settings.json'), 'utf8'))
+    if (repaired.voice !== 'zh-CN-XiaoxiaoNeural') {
+      throw new Error('legacy settings file was not repaired: ' + JSON.stringify(repaired))
+    }
+    console.log('  ok  legacy one-language voice falls back to Xiaoxiao and is repaired on disk')
+  } finally {
+    process.env.DSH_VOICE_STATE_DIR = stateDir
+  }
 
   // Later tap tests expect auto playback; the settings call above switched
   // the runtime to manual on purpose.

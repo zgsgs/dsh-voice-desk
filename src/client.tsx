@@ -84,35 +84,20 @@ let cachedConfig: HostConfig | null = null
  * `/settings`; no browser keeps a copy, so two devices cannot overwrite each
  * other's values on connect or after a restart.
  */
-export type VoiceCapability = 'both' | 'zh' | 'en'
 export interface VoiceOption {
   id: string
   label: string
-  capability: VoiceCapability
 }
-export const VOICE_CAPABILITY_LABEL: Record<VoiceCapability, string> = {
-  both: '中英统一',
-  zh: '仅中文',
-  en: '仅英文',
-}
-/** Keep the capability labels next to the voice, so users pick knowingly. */
+/** Only voices that read both Chinese and English are offered. */
 export const VOICE_OPTIONS: VoiceOption[] = [
-  { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 女声', capability: 'both' },
-  { id: 'zh-CN-XiaoyiNeural', label: '晓伊 · 女声', capability: 'both' },
-  { id: 'zh-CN-YunxiNeural', label: '云希 · 男声', capability: 'both' },
-  { id: 'zh-CN-YunjianNeural', label: '云健 · 男声', capability: 'both' },
-  { id: 'zh-CN-YunyangNeural', label: '云扬 · 男声', capability: 'zh' },
-  { id: 'en-US-AriaNeural', label: 'Aria · 女声', capability: 'en' },
-  { id: 'en-US-JennyNeural', label: 'Jenny · 女声', capability: 'en' },
-  { id: 'en-US-GuyNeural', label: 'Guy · 男声', capability: 'en' },
+  { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 女声' },
+  { id: 'zh-CN-XiaoyiNeural', label: '晓伊 · 女声' },
+  { id: 'zh-CN-YunxiNeural', label: '云希 · 男声' },
+  { id: 'zh-CN-YunjianNeural', label: '云健 · 男声' },
 ]
 export const DEFAULT_VOICE = 'zh-CN-XiaoxiaoNeural'
-/** Short note under the picker; mixed replies need a `both` voice. */
-export const VOICE_CAPABILITY_HINT: Record<VoiceCapability, string> = {
-  both: '一个音色读完整中英混排，英文会带中文口音。',
-  zh: '只适合中文；英文单词可能读不出或口音很重。',
-  en: '只适合英文；中文内容可能读不出。',
-}
+/** All remaining options can read mixed replies; the accent note is honest. */
+export const VOICE_CAPABILITY_HINT = '所有音色都支持中英混排；英文会带中文口音，但句间更连贯。'
 const VOICE_IDS = new Set(VOICE_OPTIONS.map((v) => v.id))
 
 export interface SpeechSettings {
@@ -852,7 +837,6 @@ export function VoiceSettings(): React.ReactElement {
     setSpeechSetting(patch)
     setSpeechError(null)
   }
-  const selectedVoice = VOICE_OPTIONS.find((v) => v.id === speech.voice) ?? VOICE_OPTIONS[0]
   return (
     <section className="dshv-settings" aria-label="语音回复">
       <p className="dshv-settings-desc">
@@ -941,13 +925,13 @@ export function VoiceSettings(): React.ReactElement {
             >
               {VOICE_OPTIONS.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.label} · {VOICE_CAPABILITY_LABEL[v.capability]}{v.id === DEFAULT_VOICE ? '（默认）' : ''}
+                  {v.label}{v.id === DEFAULT_VOICE ? '（默认）' : ''}
                 </option>
               ))}
             </select>
           </label>
           <div className="dshv-speech-capability" role="note">
-            {selectedVoice.label}：{VOICE_CAPABILITY_HINT[selectedVoice.capability]}
+            {VOICE_CAPABILITY_HINT}
           </div>
           <label className="dshv-speech-row">
             <span>语速</span>

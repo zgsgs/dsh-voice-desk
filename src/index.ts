@@ -44,16 +44,16 @@ export const name = 'voice'
 
 /** Product default; a user can pick another voice from the allowlist. */
 export const DEFAULT_VOICE = 'zh-CN-XiaoxiaoNeural'
-/** Built-in Edge voices the settings UI may select; unknown values fall back. */
+/**
+ * Only voices that can read mixed Chinese/English are offered. One-language
+ * voices (Yunyang, Aria, Jenny, Guy) were removed so a user cannot pick a
+ * voice that cannot read half of a normal reply.
+ */
 export const VOICE_IDS = [
   'zh-CN-XiaoxiaoNeural',
   'zh-CN-XiaoyiNeural',
   'zh-CN-YunxiNeural',
   'zh-CN-YunjianNeural',
-  'zh-CN-YunyangNeural',
-  'en-US-AriaNeural',
-  'en-US-JennyNeural',
-  'en-US-GuyNeural',
 ] as const
 // Host-side queue, exported for the regression tests that drive the tap.
 export { TtsQueue } from './tts-queue.js'
@@ -305,8 +305,16 @@ export function apply(ctx: Context, config: Config): void {
   // live in a host-owned file so a DSH restart no longer resets the voice.
   const settingsStore = new VoiceSettingsStore(resolveVoiceSettingsPath(ctx))
   const savedSettings = settingsStore.load()
-  if (savedSettings && (VOICE_IDS as readonly string[]).includes(savedSettings.voice)) {
-    config.voice = savedSettings.voice
+  let settingsNeedsRewrite = false
+  if (savedSettings) {
+    if ((VOICE_IDS as readonly string[]).includes(savedSettings.voice)) {
+      config.voice = savedSettings.voice
+    } else {
+      // Old settings may point at a removed one-language voice. Do not keep
+      // it around: fall back to Xiaoxiao and repair the file below.
+      config.voice = DEFAULT_VOICE
+      settingsNeedsRewrite = true
+    }
   }
   const initialRate = savedSettings ? clampRate(savedSettings.rate) : (Number.isFinite(config.rate) ? config.rate : 1)
   const initialVolume = savedSettings ? clampVolume(savedSettings.volume) : (Number.isFinite(config.volume) ? config.volume : 100)
@@ -315,6 +323,25 @@ export function apply(ctx: Context, config: Config): void {
   if (savedSettings) {
     config.reply = { mode: savedSettings.autoRead ? 'auto' : 'manual' }
     speech.mode = savedSettings.mode
+    if (initialRate !== savedSettings.rate || initialVolume !== savedSettings.volume) {
+      settingsNeedsRewrite = true
+    }
+  }
+  if (savedSettings && settingsNeedsRewrite) {
+    try {
+      settingsStore.save({
+        voice: config.voice,
+        rate: config.rate,
+        volume: config.volume,
+        autoRead: config.reply.mode === 'auto',
+        mode: speech.mode ?? 'brief',
+      })
+    } catch (error) {
+      // Same rule as the settings endpoint: a read-only profile must not stop
+      // the plugin from starting; the repaired value still applies in memory.
+      // eslint-disable-next-line no-console
+      console.warn(`[dsh-voice] could not repair speech settings at ${settingsStore.file}: ${String(error)}`)
+    }
   }
   const brief: BriefRuntimeConfig = config.brief ?? {
     source: 'external',

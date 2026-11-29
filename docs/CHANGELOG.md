@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.39.4] — 2026-11-29
+
+### Fixed
+
+- **移除仅中文/仅英文音色**：设置页与 host 允许列表统一收窄到 4 个中英统一音色：晓晓（默认）、晓伊、云希、云健。云扬、Aria、Jenny、Guy 不再提供，避免用户选中后遇到另一种语言读不出或口音过重。
+- **旧音色自动迁移**：`settings.json` 里若是已移除的云扬/Aria/Jenny/Guy，启动时回退晓晓并重写文件；非法音色 `POST /settings` 不改变当前值。
+- 设置页移除“仅中文/仅英文”标签，只保留一条静态说明：“所有音色都支持中英混排；英文会带中文口音，但句间更连贯。”
+
+### Tests
+
+- 客户端：音色下拉固定 4 项，断言不再出现云扬/Aria/Jenny/Guy 与“仅中文/仅英文”。
+- host：旧 `settings.json` 的 Aria 启动后回退晓晓并落盘修复；`POST /settings` 传入 Aria 保持当前晓伊不变。
+- `npm run build`、`npm test`、`node verify-client.mjs` 全绿。
+
 ## [0.8.2-desk.39.3] — 2026-11-29
 
 ### Fixed
