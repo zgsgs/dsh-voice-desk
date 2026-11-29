@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.10.0-desk.5] — 2026-11-30
+
+### Fixed
+- **真实 DSH 朗读高亮恢复**：真实 DOM 把助手正文和操作/费用 footer 都挂在 `[data-chat-turn]` 上，按钮所在的 turn 是 footer，旧逻辑只搜 footer 里的「本轮费用」而找不到正文。现在从重播按钮定位同一 turn 的 `data-chat-flow-kind="assistant-step"` 正文块，按 DOM 顺序搜索；不再把 footer、`turn-process` 状态或用户 bubble 当作朗读范围。
+- 手动重播在按钮上写 `data-dshv-replay-message`，不再依赖真实 DOM 中不存在的 `data-chat-node-key`；自动朗读取最新一个重播按钮，同样定位到对应正文。
+- 正文可能拆成多个 block，匹配改为支持多 root 的合并文本索引，跨 block 的句子也能连续高亮；背景 / 绿字两条绘制路径都恢复。
+
+### Tests
+- `highlight.test.ts` 新增真实 DSH footer 结构回归：正文是 footer 的兄弟节点；费用 footer、`turn-process` 状态都不得被高亮；自动朗读跟随最新重播按钮，正文拆分 block 时仍可命中。
+- `npm run build`、`npm test` 全绿：host 19 组、client 111 例。
+- 真实 DSH CDP 验证：背景模式 800ms 后出现内联高亮、`--dshv-highlight-color=#fbd723`；切到绿字后文字色为 `rgb(126, 231, 135)`，实机截图确认。
+
 ## [0.10.0-desk.4] — 2026-11-30
 
 ### Added

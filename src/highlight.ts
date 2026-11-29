@@ -84,24 +84,29 @@ function isSkipped(node: Node): boolean {
   return false
 }
 
-/** Flatten visible text under `root` into a searchable index. */
-export function buildTextIndex(root: Node): TextIndex {
-  const doc = root.ownerDocument ?? (root as Document)
-  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */)
+/** Flatten visible text under one or more roots into a searchable index. */
+export function buildTextIndex(root: Node | readonly Node[]): TextIndex {
+  const roots = Array.isArray(root) ? root : [root]
+  const first = roots[0]
+  const doc = first?.ownerDocument ?? (first as Document | undefined)
   const chars: string[] = []
   const points: TextPoint[] = []
-  let node = walker.nextNode() as Text | null
-  while (node !== null) {
-    if (!isSkipped(node)) {
-      const data = node.data
-      for (let i = 0; i < data.length; i += 1) {
-        const ch = data[i]
-        if (IGNORED.test(ch)) continue
-        chars.push(ch)
-        points.push({ node, offset: i })
+  for (const item of roots) {
+    if (doc === null || item === null) continue
+    const walker = doc.createTreeWalker(item, 4 /* NodeFilter.SHOW_TEXT */)
+    let node = walker.nextNode() as Text | null
+    while (node !== null) {
+      if (!isSkipped(node)) {
+        const data = node.data
+        for (let i = 0; i < data.length; i += 1) {
+          const ch = data[i]
+          if (IGNORED.test(ch)) continue
+          chars.push(ch)
+          points.push({ node, offset: i })
+        }
       }
+      node = walker.nextNode() as Text | null
     }
-    node = walker.nextNode() as Text | null
   }
   return { chars: chars.join('').toLowerCase(), points }
 }
@@ -113,7 +118,7 @@ export function buildTextIndex(root: Node): TextIndex {
  * duplicate elsewhere in the page.
  */
 export function findSpokenMatch(
-  root: Node,
+  root: Node | readonly Node[],
   needle: string,
   after?: number,
 ): SpokenMatch | null {
@@ -127,7 +132,7 @@ export function findSpokenMatch(
   const start = points[at]
   const endPoint = points[at + target.length - 1]
   if (start === undefined || endPoint === undefined) return null
-  const range = root.ownerDocument!.createRange()
+  const range = start.node.ownerDocument.createRange()
   range.setStart(start.node, start.offset)
   range.setEnd(endPoint.node, endPoint.offset + 1)
   return { range, start: at, length: target.length }
@@ -138,7 +143,7 @@ export function findSpokenMatch(
  * covers it. "Last" because the newest assistant reply sits at the bottom of
  * the transcript; older duplicates are already scrolled away.
  */
-export function findSpokenRange(root: Node, needle: string): Range | null {
+export function findSpokenRange(root: Node | readonly Node[], needle: string): Range | null {
   return findSpokenMatch(root, needle)?.range ?? null
 }
 
@@ -289,15 +294,74 @@ export function resetSpokenCursor(): void {
 }
 
 /**
- * Narrow the search to one assistant turn. DSH keeps the user's prompt and the
- * reply in the same turn, so a spoken image title may only exist in the prompt
- * (raw Markdown) and never in the rendered reply; searching the whole page then
- * paints the reader's own words. Auto playback uses the newest turn; a manual
- * replay uses the turn that owns that message id.
+ * Find the replay button that owns this playback. Real DSH renders one
+ * `[data-chat-turn]` block for the reply body and another for the action/cost
+ * footer that carries the button; the body is the previous sibling with the
+ * same turn id, not the button's ancestor.
  */
-function resolveSpeechRoot(root: Node, messageId?: string): Node | null {
+function findReplayAnchor(scope: ParentNode, messageId?: string): Element | null {
+  const buttons = Array.from(scope.querySelectorAll<HTMLElement>('.dshv-replay'))
+  if (messageId !== undefined) {
+    return buttons.find((button) => button.dataset.dshvReplayMessage === messageId) ?? null
+  }
+  return buttons.length > 0 ? buttons[buttons.length - 1] : null
+}
+
+/** Text of a flow block, ignoring action rows / cost summaries. */
+function blockText(el: Element): string {
+  const text = (el as HTMLElement).innerText ?? el.textContent ?? ''
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+function isCostBlock(el: Element): boolean {
+  return /^本轮费用\s*≈/.test(blockText(el))
+}
+
+/**
+ * All rendered assistant blocks that belong to the same turn as the button.
+ * Returning several siblings (instead of one ancestor) keeps sentences that
+ * span separate Markdown blocks searchable in DOM order.
+ */
+function turnContentBlocks(anchor: Element): Element[] | null {
+  const footer = anchor.closest('[data-chat-turn]')
+  if (footer === null) return null
+  const turn = footer.getAttribute('data-chat-turn')
+  const parent = footer.parentElement
+  if (turn === null || parent === null) return null
+  const blocks = Array.from(parent.children).filter((el) => {
+    if (el === footer) return false
+    if (el.getAttribute('data-chat-turn') !== turn) return false
+    if (el.querySelector('.dshv-replay') !== null) return false
+    if (el.hasAttribute('data-message-bubble') || el.querySelector('[data-message-bubble]') !== null) return false
+    if (isCostBlock(el)) return false
+    const kind = el.getAttribute('data-chat-flow-kind')
+    if (kind !== null) return kind === 'assistant-step' && blockText(el) !== ''
+    return blockText(el) !== ''
+  })
+  if (blocks.length > 0) return blocks
+  // Some shells put the body in the immediate previous sibling without a turn
+  // id. Use it only when it is clearly content, never action/footer/cost.
+  const prev = footer.previousElementSibling
+  if (prev !== null
+    && prev.querySelector('.dshv-replay') === null
+    && prev.querySelector('[data-message-bubble]') === null
+    && !isCostBlock(prev)
+    && blockText(prev) !== '') {
+    return [prev]
+  }
+  return null
+}
+
+/**
+ * Narrow the search to one assistant reply. Manual replay pins a specific
+ * message via the button marker; auto playback follows the newest replay
+ * button. The old `data-chat-node-key` path remains as a harness fallback.
+ */
+function resolveSpeechRoot(root: Node, messageId?: string): Node | Node[] | null {
   if (typeof (root as Element).querySelectorAll !== 'function') return root
   const scope = root as ParentNode
+  const anchor = findReplayAnchor(scope, messageId)
+  if (anchor !== null) return turnContentBlocks(anchor)
   if (messageId !== undefined) {
     const nodes = scope.querySelectorAll('[data-chat-node-key]')
     for (let i = nodes.length - 1; i >= 0; i -= 1) {

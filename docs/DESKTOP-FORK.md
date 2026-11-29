@@ -111,6 +111,12 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.10.0-desk.5
+
+- 修复真实 DSH 朗读高亮完全失效：`[data-chat-turn]` 也挂在操作/费用 footer 上，正文在 footer 的前一个兄弟块。现在从重播按钮反查同 turn 的 `assistant-step` 正文块，不再搜索 footer。
+- 重播按钮增加 `data-dshv-replay-message`，手动重播不再依赖真实 DOM 里不存在的 `data-chat-node-key`；自动朗读跟随最新重播按钮。
+- 多 block 正文按 DOM 顺序合并索引，跨 block 的句子也能连续高亮；`turn-process` 状态和用户 bubble 始终跳过。
+
 ## 0.10.0-desk.4
 
 - 朗读高亮增加「背景 / 绿字」模式：背景沿用黄色 60% 与透明度；绿字背景透明、默认 `#7ee787`，文字色独立持久化。

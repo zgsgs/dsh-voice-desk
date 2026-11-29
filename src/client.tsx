@@ -1152,6 +1152,7 @@ export function ReplayButton({
         <button
           type="button"
           className="dshv-icon-btn dshv-replay"
+          data-dshv-replay-message={messageId}
           data-speaking={speaking ? 'true' : undefined}
           aria-label={label}
           onClick={() => speak(messageId)}

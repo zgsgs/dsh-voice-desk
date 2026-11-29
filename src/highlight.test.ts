@@ -173,6 +173,48 @@ describe('highlight lifecycle', () => {
     clearSpokenHighlight()
   })
 
+  it('uses the reply body sibling, not its cost footer, in real DSH structure', () => {
+    document.body.innerHTML =
+      '<div class="flow">' +
+      '<div data-chat-turn="18" data-chat-flow-kind="user-message"><div data-message-bubble>今天先做登录页还是先修按钮</div></div>' +
+      '<div data-chat-turn="18" data-chat-flow-kind="turn-process">已完成，用时 8秒</div>' +
+      '<div data-chat-turn="18" data-chat-flow-kind="assistant-step"><p>今天先做登录页，按钮明天再修。</p></div>' +
+      '<div data-chat-turn="18" data-chat-flow-kind="turn-tail" class="footer">' +
+      '<button class="dshv-replay" data-dshv-replay-message="m18">朗读</button>' +
+      '<span>本轮费用 ≈ ¥0.0046 04:12</span>' +
+      '</div>' +
+      '</div>'
+    const frame = { sessionId: 's', seq: 0, messageId: 'm18' }
+    const highlighted = () => document.querySelector('.dshv-speaking-inline')?.closest('[data-chat-turn]')
+    expect(highlightSpokenText(document.body, '今天先做登录页，按钮明天再修', frame)).toBe(true)
+    expect(highlighted()?.querySelector('.dshv-replay')).toBeNull()
+    expect(highlighted()?.textContent).toContain('今天先做登录页，按钮明天再修')
+    expect(highlighted()?.textContent).not.toContain('本轮费用')
+    clearSpokenHighlight()
+    // Neither the cost footer nor the turn-process status may become the scope.
+    expect(highlightSpokenText(document.body, '本轮费用', frame)).toBe(false)
+    expect(highlightSpokenText(document.body, '已完成', frame)).toBe(false)
+    expect(document.querySelector('.dshv-speaking-inline')).toBeNull()
+    clearSpokenHighlight()
+  })
+
+  it('follows the last replay button for auto playback and spans split body blocks', () => {
+    document.body.innerHTML =
+      '<div class="flow">' +
+      '<div data-chat-turn="1"><p>旧回复</p></div>' +
+      '<div data-chat-turn="1" class="footer"><button class="dshv-replay" data-dshv-replay-message="old">朗读</button><span>本轮费用 ≈ ¥0.01</span></div>' +
+      '<div data-chat-turn="2"><p>新回复第一段。</p></div>' +
+      '<div data-chat-turn="2"><p>新回复第二段。</p></div>' +
+      '<div data-chat-turn="2" class="footer"><button class="dshv-replay" data-dshv-replay-message="new">朗读</button><span>本轮费用 ≈ ¥0.02</span></div>' +
+      '</div>'
+    expect(highlightSpokenText(document.body, '新回复第二段', { sessionId: 's', seq: 0 })).toBe(true)
+    expect(document.querySelector('.dshv-speaking-inline')!.textContent).toBe('新回复第二段')
+    clearSpokenHighlight()
+    expect(highlightSpokenText(document.body, '新回复第一段', { sessionId: 's', seq: 0 })).toBe(true)
+    expect(document.querySelector('.dshv-speaking-inline')!.textContent).toBe('新回复第一段')
+    clearSpokenHighlight()
+  })
+
   it('scrolls a fully off-screen sentence into view', () => {
     const rectDesc = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
     const scrollDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
