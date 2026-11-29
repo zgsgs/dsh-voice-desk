@@ -111,6 +111,12 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.10.0-desk.2
+
+- 朗读高亮按 `sessionId + seq` 顺序匹配：每帧只从上一帧结束位置向后找，不再对整页取 `lastIndexOf`；重复短词不会再跳到后文再弹回。
+- 新会话、序号回退、跳过/断开/播放结束时重置游标；帧间清空只清视觉，不丢游标。
+- 回归覆盖重复短句与真实滚动布局。
+
 ## 0.10.0-desk.1
 
 - 二插件收口：`dsh-glance` 只排版，`dsh-voice` 只朗读最终回复；独立的 `dsh-brief` 不再进入 profile bundles。

@@ -6,6 +6,7 @@ import {
   findSpokenRange,
   highlightSpokenText,
   normalizeForMatch,
+  resetSpokenCursor,
   SPEAKING_HIGHLIGHT_NAME,
   supportsHighlightApi,
   AUTO_FOLLOW_PAUSE_MS,
@@ -71,6 +72,7 @@ describe('highlight lifecycle', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     __resetScrollIntent()
+    resetSpokenCursor()
   })
 
   it('reports unsupported without the Custom Highlight API', () => {
@@ -109,6 +111,34 @@ describe('highlight lifecycle', () => {
     expect(document.querySelector('.dshv-speaking-inline')!.textContent).toBe('第二句')
     clearSpokenHighlight()
     expect(document.body.textContent).toBe('第一句。第二句。')
+  })
+
+  it('follows the speech cursor instead of jumping to the last duplicate', () => {
+    document.body.innerHTML =
+      '<div id="old"><p>已发布</p></div>' +
+      '<div id="live">' +
+      '<p>先给结论</p>' +
+      '<p>第一处已发布</p>' +
+      '<p>中间继续</p>' +
+      '<p>第二处已发布</p>' +
+      '<p>最后收尾</p>' +
+      '</div>'
+    const frame = (seq: number) => ({ sessionId: 'turn-1', seq })
+    const highlighted = () =>
+      document.querySelector('.dshv-speaking-inline')!.closest('p')!.textContent
+    expect(highlightSpokenText(document.body, '先给结论', frame(0))).toBe(true)
+    // The client clears the painted span between audio frames; that must not
+    // throw away the ordered cursor.
+    clearSpokenHighlight()
+    expect(highlightSpokenText(document.body, '已发布', frame(1))).toBe(true)
+    expect(highlighted()).toBe('第一处已发布')
+    clearSpokenHighlight()
+    expect(highlightSpokenText(document.body, '中间继续', frame(2))).toBe(true)
+    expect(highlighted()).toBe('中间继续')
+    clearSpokenHighlight()
+    expect(highlightSpokenText(document.body, '已发布', frame(3))).toBe(true)
+    expect(highlighted()).toBe('第二处已发布')
+    clearSpokenHighlight()
   })
 
   it('scrolls a fully off-screen sentence into view', () => {

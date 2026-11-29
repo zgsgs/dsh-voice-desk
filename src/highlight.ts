@@ -29,6 +29,27 @@ export interface TextIndex {
   points: TextPoint[]
 }
 
+export interface SpokenMatch {
+  range: Range
+  /** Offset of the first matched character in the normalized index. */
+  start: number
+  /** Normalized character length of the match. */
+  length: number
+}
+
+/** Which sentence the audio is currently speaking, used to keep matching in order. */
+export interface SpokenFrame {
+  sessionId: string
+  seq: number
+}
+
+interface SpeechCursor {
+  sessionId: string
+  seq: number
+  /** Normalized offset immediately after the last matched sentence. */
+  end: number
+}
+
 /** Collapse everything that does not affect what is heard. */
 export function normalizeForMatch(text: string): string {
   let out = ''
@@ -79,16 +100,22 @@ export function buildTextIndex(root: Node): TextIndex {
 }
 
 /**
- * Find the last occurrence of `needle` under `root` and return a Range that
- * covers it. "Last" because the newest assistant reply sits at the bottom of
- * the transcript; older duplicates are already scrolled away.
+ * Find the last occurrence of `needle` under `root` when no cursor is given.
+ * With `after`, find the first occurrence at or after that normalized offset:
+ * spoken sentences arrive in order, so a short word must not match a later
+ * duplicate elsewhere in the page.
  */
-export function findSpokenRange(root: Node, needle: string): Range | null {
+export function findSpokenMatch(
+  root: Node,
+  needle: string,
+  after?: number,
+): SpokenMatch | null {
   const target = normalizeForMatch(needle)
   if (target === '') return null
   const { chars, points } = buildTextIndex(root)
   if (chars === '') return null
-  const at = chars.lastIndexOf(target)
+  const from = after === undefined ? -1 : Math.max(0, after)
+  const at = from < 0 ? chars.lastIndexOf(target) : chars.indexOf(target, from)
   if (at < 0) return null
   const start = points[at]
   const endPoint = points[at + target.length - 1]
@@ -96,7 +123,16 @@ export function findSpokenRange(root: Node, needle: string): Range | null {
   const range = root.ownerDocument!.createRange()
   range.setStart(start.node, start.offset)
   range.setEnd(endPoint.node, endPoint.offset + 1)
-  return range
+  return { range, start: at, length: target.length }
+}
+
+/**
+ * Find the last occurrence of `needle` under `root` and return a Range that
+ * covers it. "Last" because the newest assistant reply sits at the bottom of
+ * the transcript; older duplicates are already scrolled away.
+ */
+export function findSpokenRange(root: Node, needle: string): Range | null {
+  return findSpokenMatch(root, needle)?.range ?? null
 }
 
 type HighlightCtor = new (...ranges: Range[]) => unknown
@@ -238,17 +274,68 @@ function revealRange(range: Range): void {
   }
 }
 
+let speechCursor: SpeechCursor | null = null
+
+/** Reset the ordered matching cursor when playback restarts or stops. */
+export function resetSpokenCursor(): void {
+  speechCursor = null
+}
+
+function locateSpokenText(root: Node, text: string, frame?: SpokenFrame): SpokenMatch | null {
+  if (frame === undefined) return findSpokenMatch(root, text)
+  const previous = speechCursor
+  const sessionChanged = previous === null || previous.sessionId !== frame.sessionId
+  const sequenceRestarted = previous !== null && frame.seq <= previous.seq
+  if (sessionChanged || sequenceRestarted) {
+    // Start of a new playback: anchor on the newest occurrence of the first
+    // sentence, then move forward from there.
+    const match = findSpokenMatch(root, text)
+    if (match !== null) speechCursor = {
+      sessionId: frame.sessionId,
+      seq: frame.seq,
+      end: match.start + match.length,
+    }
+    return match
+  }
+  let match = findSpokenMatch(root, text, previous.end)
+  if (match === null) {
+    // The transcript was re-rendered (or the cursor belongs to an older turn).
+    // Re-anchor once instead of leaving the highlight stuck behind.
+    match = findSpokenMatch(root, text)
+    if (match !== null) {
+      speechCursor = {
+        sessionId: frame.sessionId,
+        seq: frame.seq,
+        end: match.start + match.length,
+      }
+      return match
+    }
+    return null
+  }
+  speechCursor = {
+    sessionId: frame.sessionId,
+    seq: frame.seq,
+    end: match.start + match.length,
+  }
+  return match
+}
+
 /**
  * Paint `text` inside `root`. Uses the CSS Custom Highlight API when the shell
  * supports it, otherwise inline wrappers. Returns false only when the
  * sentence cannot be located (cleaned/paraphrased text, collapsed block).
  */
-export function highlightSpokenText(root: Node, text: string): boolean {
+export function highlightSpokenText(
+  root: Node,
+  text: string,
+  frame?: SpokenFrame,
+): boolean {
   // Drop the previous sentence first: its wrappers are skipped by the index,
   // so leaving them in place would hide the next sentence from matching.
   clearInlineHighlight()
-  const range = findSpokenRange(root, text)
-  if (range === null) return false
+  const match = locateSpokenText(root, text, frame)
+  if (match === null) return false
+  const range = match.range
   applyHighlightTheme()
   if (supportsHighlightApi()) {
     const css = CSS as unknown as HighlightApi

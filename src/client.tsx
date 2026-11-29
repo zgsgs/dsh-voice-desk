@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { IconMicrophoneOutlineRegular, IconStopFillRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import { clearSpokenHighlight, highlightSpokenText, normalizeForMatch } from './highlight.ts'
+import { clearSpokenHighlight, highlightSpokenText, normalizeForMatch, resetSpokenCursor } from './highlight.ts'
 import {
   applyHighlightTheme,
   highlightSettings,
@@ -665,6 +665,7 @@ function createAudioEngine(): VoicePanelActions {
     const frame = queue.shift()
     if (!frame) {
       clearSpokenHighlight()
+      resetSpokenCursor()
       setState({ playing: false, caption: null, sessionId: null })
       return
     }
@@ -686,7 +687,9 @@ function createAudioEngine(): VoicePanelActions {
     // Follow the spoken audio, not the synthesis order: the host may render a
     // sentence several seconds ahead of playback.
     try {
-      if (!highlightSpokenText(document.body, frame.text)) clearSpokenHighlight()
+      if (!highlightSpokenText(document.body, frame.text, { sessionId: frame.sessionId, seq: frame.seq })) {
+        clearSpokenHighlight()
+      }
     } catch {
       // DOM shapes differ between harness versions; never break playback.
     }
@@ -731,6 +734,7 @@ function createAudioEngine(): VoicePanelActions {
 
   const disconnect = (): void => {
     clearSpokenHighlight()
+    resetSpokenCursor()
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
@@ -743,6 +747,7 @@ function createAudioEngine(): VoicePanelActions {
   const skip = (): void => {
     queue.length = 0
     clearSpokenHighlight()
+    resetSpokenCursor()
     audio.pause()
     try {
       audio.removeAttribute('src')
