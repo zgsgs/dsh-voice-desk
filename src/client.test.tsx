@@ -848,38 +848,42 @@ describe('VoiceSettings', () => {
     expect(screen.getByRole('alert').textContent).toContain('占用')
   })
 
-  it('changes the shared voice, rate, volume, auto-read and English handling', () => {
+  it('locks the voice to Xiaoxiao and removes every other voice control', () => {
     render(<VoiceSettings />)
-    fireEvent.change(screen.getByLabelText('中英音色'), { target: { value: 'zh-CN-YunxiNeural' } })
+    expect(screen.getByLabelText('朗读音色').textContent).toContain('晓晓')
+    expect(screen.queryByLabelText('中英音色')).toBeNull()
     expect(screen.queryByLabelText('英文音色')).toBeNull()
+    expect(screen.queryByLabelText('语音服务')).toBeNull()
+    expect(screen.queryByText('跳过英文')).toBeNull()
+  })
+
+  it('changes rate, volume and auto-read, ignoring stale voice fields in storage', () => {
+    localStorage.setItem('dsh-voice:speech', JSON.stringify({
+      voice: 'zh-CN-YunxiNeural',
+      voiceEn: 'en-US-JennyNeural',
+      voiceMode: 'auto',
+      ttsProvider: 'openai-compatible',
+      voiceBaseUrl: 'http://127.0.0.1:8123/v1',
+    }))
+    __resetSpeechCache()
+    render(<VoiceSettings />)
     fireEvent.change(screen.getByLabelText('语速'), { target: { value: '1.15' } })
     fireEvent.change(screen.getByLabelText('音量'), { target: { value: '75' } })
     fireEvent.click(screen.getByText('手动播放'))
-    fireEvent.click(screen.getByText('跳过英文'))
 
     expect(screen.getByText('1.15×')).toBeTruthy()
     expect(screen.getByText('75%')).toBeTruthy()
     expect(speechSettings()).toMatchObject({
-      voice: 'zh-CN-YunxiNeural',
-      voiceEn: 'en-US-AriaNeural',
-      voiceMode: 'single',
       rate: 1.15,
       volume: 75,
       autoRead: false,
-      english: 'skip',
     })
-    expect(JSON.parse(localStorage.getItem('dsh-voice:speech') ?? '{}')).toMatchObject({
-      voice: 'zh-CN-YunxiNeural',
+    expect(JSON.parse(localStorage.getItem('dsh-voice:speech') ?? '{}')).toEqual({
+      rate: 1.15,
+      volume: 75,
       autoRead: false,
-      english: 'skip',
+      mode: 'brief',
     })
-  })
-
-  it('keeps the English voice row when auto mode is explicitly selected', () => {
-    localStorage.setItem('dsh-voice:speech', JSON.stringify({ voiceMode: 'auto' }))
-    render(<VoiceSettings />)
-    expect(screen.getByLabelText('中文音色')).toBeTruthy()
-    expect(screen.getByLabelText('英文音色')).toBeTruthy()
   })
 
   it('switches between voice brief and full reading, default brief', () => {

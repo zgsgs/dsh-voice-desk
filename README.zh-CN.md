@@ -117,9 +117,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
   config:
     basePath: /dsh-voice-api               # HTTP 路由前缀（/dsh-voice-api/config 始终可作为引导路径）
     enabled: true                          # 关闭后不再挂接 llm/stream
-    voice: zh-CN-XiaoxiaoNeural            # 默认中英共用音色（Edge）
-    voiceMode: single                      # single=一个音色读中英（推荐）；auto=旧的双音色
-    voiceEn: en-US-AriaNeural              # 仅在 voiceMode: auto 时使用
+    voice: zh-CN-XiaoxiaoNeural            # 固定为晓晓；其他值会被 host 忽略，中英统一用一个音色
     cacheDir: ~/.cache/dsh-voice/models    # 模型磁盘缓存目录
     reply:
       mode: auto                           # auto=每条回复自动朗读；manual=只点每条回复的播放图标
@@ -127,7 +125,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
     # 输入两种模式：按住说话（长按麦克风/发送键）与通话模式（asr.callMode）
     speech:
       clean: true                          # 朗读前清洗 Markdown；表格/图片/图表默认跳过，只读说明
-      english: read                        # read=全部朗读；skip=只念中文
+      english: read                        # 固定全部朗读；英文不再跳过，保证两端一致
       mode: brief                          # brief=读 dsh-brief 产出的 VoiceBrief；read=朗读清洗后的全文
     brief:
       source: external                     # external=读 @zgsgs/dsh-brief 的 sidecar；embedded=旧内置引擎过渡
@@ -155,7 +153,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       mode: toggle                         # toggle | hold
 ```
 
-快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。同一页还能调中英共用音色、语音服务（Edge 免费 / OpenAI 兼容付费或本地）、语速、音量、自动朗读与英文跳过；高亮默认黄色 60%，可改颜色与透明度。朗读时手动滚动正文，自动跟随会暂停 4 秒，避免抢滚动条；连接建立后会预热中文语音通道，重复句与重播走本地缓存，不再重复合成。
+快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。同一页只调语速、音量、自动朗读与内容来源；音色固定为晓晓（中英统一），不再提供多音色/英文音色/语音服务切换。付费或本地 TTS 仍可在 profile 的 `tts` 配置里接入，但不再暴露到日常设置页；高亮默认黄色 60%，可改颜色与透明度。朗读时手动滚动正文，自动跟随会暂停 4 秒，避免抢滚动条；连接建立后会预热中文语音通道，重复句与重播走本地缓存，不再重复合成。
 
 ## 表格、图片、图表怎么读
 

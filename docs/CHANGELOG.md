@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.39.1] — 2026-11-29
+
+### Fixed
+
+- **两端朗读音色不一致**：朗读设置原来按浏览器 localStorage 保存，并在每次连接时回推 host；桌面端/手机端各存一份，host 被最后连接的一端覆盖，中英混排还可能走 `voiceMode: auto` 切英文音色。
+- host 现在在 `apply` 阶段强制 `voice = zh-CN-XiaoxiaoNeural`、`voiceMode = single`、`speech.english = read`，`POST /settings` 只接受语速、音量、自动朗读与内容模式，忽略 `voice / voiceEn / voiceMode / tts`；旧 profile 里的云希等值也会被归一化。
+- 客户端 `SpeechSettings` 只保留语速/音量/自动朗读/内容模式，不再持久化或回推音色、英文音色、语音服务；旧 localStorage 里的 `voice / voiceEn / voiceMode / tts` 自动失效。
+- 设置页移除多音色下拉、英文音色、语音服务、英文跳过；音色固定显示“晓晓 · 女声（中英统一）”。付费/本地 TTS 仍可在 profile 的 `tts` 配置里接入，不再暴露到日常设置页。
+
+### Tests
+
+- `client.test.tsx`：断言只显示固定晓晓、没有中英/英文/语音服务控件；旧 localStorage 的云希/auto/openai 字段被忽略。
+- `host.integration.test.mjs`：传入云希与 `english: skip`，`/config` 和 `/settings` 仍返回晓晓 + `english: read`。
+- `npm test` 102 例全绿；`node verify-client.mjs` 全绿。
+
 ## [0.8.2-desk.39] — 2026-11-28
 
 ### Changed

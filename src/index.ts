@@ -40,6 +40,9 @@ import { buildVoiceBrief, cleanForSpeech, speechForReply, SpeechStreamShaper, ty
  * -> SSE broadcast to browser clients.
  */
 export const name = 'voice'
+
+/** One voice for the whole product: no per-client or per-language choice. */
+export const LOCKED_VOICE = 'zh-CN-XiaoxiaoNeural'
 // Host-side queue, exported for the regression tests that drive the tap.
 export { TtsQueue } from './tts-queue.js'
 
@@ -230,9 +233,11 @@ export function apply(ctx: Context, config: Config): void {
   const clients = new Set<(frame: VoiceFrame) => void>()
   // Older profiles and test stubs may omit these; normalize once so the
   // settings endpoint and the queue always see concrete values.
-  config.voice = config.voice ?? 'zh-CN-XiaoxiaoNeural'
-  config.voiceEn = config.voiceEn ?? 'en-US-AriaNeural'
-  config.voiceMode = config.voiceMode === 'auto' ? 'auto' : 'single'
+  // Host is the single source of truth: old profile values and browser
+  // overrides cannot bring back a second voice.
+  config.voice = LOCKED_VOICE
+  config.voiceEn = 'en-US-AriaNeural'
+  config.voiceMode = 'single'
   const initialRate = Number.isFinite(config.rate) ? config.rate : 1
   const initialVolume = Number.isFinite(config.volume) ? config.volume : 100
   config.rate = initialRate
@@ -245,6 +250,8 @@ export function apply(ctx: Context, config: Config): void {
     english: 'read',
     mode: 'read',
   }
+  // Mixed Chinese/English is always read by the one voice.
+  speech.english = 'read'
   const brief: BriefRuntimeConfig = config.brief ?? {
     source: 'external',
     dir: join(os.homedir(), '.dsh', 'voice-briefs'),
@@ -471,12 +478,10 @@ export function apply(ctx: Context, config: Config): void {
         req.on('end', () => {
           try {
             const patch = JSON.parse(body || '{}') as Record<string, unknown>
-            const voice = typeof patch.voice === 'string' && /^zh-CN-[A-Za-z]+Neural$/.test(patch.voice)
-              ? patch.voice
-              : config.voice
-            const voiceEn = typeof patch.voiceEn === 'string' && /^en-US-[A-Za-z]+Neural$/.test(patch.voiceEn)
-              ? patch.voiceEn
-              : config.voiceEn
+            // Voice is a product constant now. Ignore browser-supplied
+            // voice/voiceEn/voiceMode so two clients cannot fight over it.
+            const voice = LOCKED_VOICE
+            const voiceEn = config.voiceEn
             const rate = typeof patch.rate === 'number'
               ? Math.min(1.3, Math.max(0.7, patch.rate))
               : config.rate
@@ -486,56 +491,13 @@ export function apply(ctx: Context, config: Config): void {
             if (typeof patch.autoRead === 'boolean') {
               config.reply = { mode: patch.autoRead ? 'auto' : 'manual' }
             }
-            if (patch.english === 'skip' || patch.english === 'read') {
-              speech.english = patch.english
-            }
             if (patch.mode === 'brief' || patch.mode === 'read') {
               speech.mode = patch.mode
             }
-            config.voice = voice
-            config.voiceEn = voiceEn
             config.rate = rate
             config.volume = volume
-            // TTS backend changes are applied live; the key itself stays in
-            // the environment, only its variable name is persisted here.
-            const nextTts: TtsRuntimeConfig = {
-              provider: patch.ttsProvider === 'openai-compatible' ? 'openai-compatible' : config.tts.provider,
-              baseUrl: typeof patch.ttsBaseUrl === 'string' ? patch.ttsBaseUrl.trim() : config.tts.baseUrl,
-              apiKeyEnv: typeof patch.ttsApiKeyEnv === 'string' && patch.ttsApiKeyEnv.trim()
-                ? patch.ttsApiKeyEnv.trim()
-                : config.tts.apiKeyEnv,
-              model: typeof patch.ttsModel === 'string' && patch.ttsModel.trim()
-                ? patch.ttsModel.trim()
-                : config.tts.model,
-              voice: typeof patch.ttsVoice === 'string' ? patch.ttsVoice.trim() : config.tts.voice,
-              fallback: patch.ttsFallback === 'none'
-                ? 'none'
-                : patch.ttsFallback === 'edge'
-                  ? 'edge'
-                  : config.tts.fallback,
-              timeoutMs: config.tts.timeoutMs,
-            }
-            if (patch.ttsProvider === 'edge') nextTts.provider = 'edge'
-            if (nextTts.provider === 'openai-compatible' && !/^https?:\/\//.test(nextTts.baseUrl)) {
-              nextTts.provider = 'edge'
-            }
-            const providerChanged =
-              nextTts.provider !== config.tts.provider ||
-              nextTts.baseUrl !== config.tts.baseUrl ||
-              nextTts.apiKeyEnv !== config.tts.apiKeyEnv ||
-              nextTts.model !== config.tts.model ||
-              nextTts.voice !== config.tts.voice ||
-              nextTts.fallback !== config.tts.fallback
-            config.tts = nextTts
-            if (providerChanged) {
-              queue.updateProviders(buildProviders(config.tts))
-            }
-            queue.updateProviderVoice(
-              config.tts.provider === 'openai-compatible'
-                ? config.tts.voice || voice
-                : voice,
-            )
-            queue.updateVoices(voice, voiceEn)
+            // TTS backend stays profile-owned; the settings tab no longer
+            // switches models per browser.
             queue.updateProsody({ rate, volume })
             res.statusCode = 200
             res.setHeader('content-type', 'application/json')

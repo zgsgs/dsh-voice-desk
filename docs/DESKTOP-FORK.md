@@ -22,7 +22,7 @@
 | 12 | `src/speech.ts` | 新增朗读前清洗：去 Markdown/链接/代码/emoji，表格转「列名 + 最高/最低」口语描述 | 原文朗读会把 `**`、`\|`、`---` 念出来，表格整行照读听不出重点 |
 | 13 | `src/index.ts` | `speech.mode=summary`：整轮生成结束后摘要再入 TTS 队列；`stream` 保留逐句低延迟 | 长回复逐字念，寒暄与铺垫盖过结论 |
 | 14 | `src/speech.ts` | 移除裸域名/邮箱/本地路径；`speech.english` 默认 auto：混排双语朗读、纯英文静默 | 中文音色硬读英文会串音，长链接逐字符念没有信息量 |
-| 15 | `src/tts-queue.ts` | 早期按语言分音色：中英文实例各一条连接，混排按片段路由；**`.39` 起默认 `voiceMode: single`，取消这套切换，`auto` 仅保留兼容** | 单音色读另一语言会串音；`setMetadata` 换音色会重连；真实听感像两个模型来回切 |
+| 15 | `src/tts-queue.ts` | 早期按语言分音色：中英文实例各一条连接，混排按片段路由；**`.39.1` 起 host 强制 `voice = zh-CN-XiaoxiaoNeural` 且单音色，`auto` 已不可用** | 单音色读另一语言会串音；`setMetadata` 换音色会重连；真实听感像两个模型来回切 |
 | 16 | `src/index.ts` / `src/client.tsx` | 新增 `reply.mode`（auto/manual）与 `POST /speak`；每条助手回复注册喇叭图标（`conversation.chat.assistant-actions`） | 用户要能按需朗读单条回复，而不是只能全自动或全静音 |
 | 17 | `src/client.tsx` | 新增 `asr.callMode` 通话循环：播放结束/回合结束 → 自动重开麦克风，手动停止即退出 | 免手持连续对话 |
 | 24 | `src/client.tsx` / `src/reply-summary.ts` / `src/index.ts` | 正文上方摘要卡 + 「摘要/全文」朗读切换；`speech.read` 与 `/read-mode` 同步宿主（desk.25 已移除，见第 34 行） | 摘要只在音频侧、用户看不到；长回复只能整段听 |
@@ -55,7 +55,8 @@
 | 20 | `src/client.tsx` | 删除 `shell.overlay` 悬浮面板；麦克风改用官方 `IconMicrophoneOutlineRegular`，颜色对齐 label-secondary；点麦克风先静音再聆听 | 右下角胶囊违和，图标与听写按钮不一致 |
 | 19 | `src/client.tsx` / `src/highlight.ts` | 移除助手动作栏朗读按钮；改为播放时用 CSS Custom Highlight 高亮正文当前句 | 喇叭图标夹在官方动作栏里违和，用户要“读哪句看得见” |
 | 48 | `src/tts-queue.ts` / `src/tts-provider.ts` | 抽出 `TtsProvider`：`EdgeTtsProvider` 默认免费，`OpenAiTtsProvider` 调任意 `/v1/audio/speech`；可串 fallback，主服务 429 时回退 Edge | 免费 Edge 无 SLA；付费/本地服务需要不改队列即可接入 |
-| 47 | `src/index.ts` / `src/client.tsx` | 新增 `voiceMode: single`、`tts.*` 配置和设置页“语音服务”；运行时即时切换 provider，密钥只读环境变量 | 中英切两套音色导致句间卡顿；换 TTS 只能改源码 |
+| 47 | `src/index.ts` / `src/client.tsx` | 新增 `tts.*` 配置；`.39.1` 起设置页移除语音服务切换，provider 只在 profile 配置里接 | 中英切两套音色导致句间卡顿；换 TTS 只能改源码 |
+| 49 | `src/index.ts` / `src/client.tsx` | 音色锁死为晓晓：host 忽略客户端 `voice/voiceEn/voiceMode/tts` 回推，客户端不再持久化音色；设置页移除多音色、英文音色、语音服务、英文跳过 | 两端 localStorage 各自回推，host last-writer-wins，桌面/手机听感不一致 |
 | 18 | `src/client.tsx` | 麦克风/喇叭/通话按钮统一为 28px 图标按钮，走 `--dsw-alias-*` 令牌；麦克风旁加通话模式开关（本地记忆） | 自绘深色按钮与官方动作栏并列时违和，亮色主题更明显 |
 
 ## 配置
@@ -67,8 +68,7 @@
   config:
     basePath: /dsh-voice-api
     enabled: true
-    voice: zh-CN-XiaoxiaoNeural
-    voiceMode: single            # 推荐：一个音色读中英，不按语言切 engine
+    voice: zh-CN-XiaoxiaoNeural   # 固定；其他值会被忽略
     asr:
       modelHost: https://hf-mirror.com
       autoSend: true
