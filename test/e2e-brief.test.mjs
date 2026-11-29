@@ -28,7 +28,7 @@ try {
     rawSource: raw,
     captionSource: raw,
     speech: { clean: true, english: 'read', mode: 'brief' },
-    brief: { source: 'external', dir: root, timeoutMs: 0, onMissing: 'read' },
+    brief: { dir: root, timeoutMs: 0, onMissing: 'read' },
   })
   assert.equal(spoken, sidecar.say.trim(), 'voice changed the brief')
   assert.ok(!spoken.includes('|'), 'voice re-summarized the evidence')

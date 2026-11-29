@@ -3,7 +3,7 @@
 // First playback (streaming) and replay (message-text) must agree.
 import fs from 'node:fs'
 import { tapStream } from '../lib/index.js'
-import { buildSpeechPlan, cleanForSpeech, planFromMarkdown } from '../lib/speech.js'
+import { buildSpeechPlan, cleanForSpeech, planFromMarkdown } from '@zgsgs/dsh-speech'
 
 const fixtures = JSON.parse(fs.readFileSync(new URL('./speech-plan.fixtures.json', import.meta.url), 'utf8'))
 const normalise = (value) => value.replace(/\s/g, '')

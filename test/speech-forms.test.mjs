@@ -4,7 +4,7 @@
 // streaming at 1/2/4/8/16-char deltas must equal replay.
 import fs from 'node:fs'
 import { tapStream } from '../lib/index.js'
-import { cleanForSpeech } from '../lib/speech.js'
+import { cleanForSpeech } from '@zgsgs/dsh-speech'
 
 const fixtures = JSON.parse(fs.readFileSync(new URL('./speech-forms.fixtures.json', import.meta.url), 'utf8'))
 const normalise = (value) => value.replace(/\s/g, '')

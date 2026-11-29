@@ -1,13 +1,14 @@
 # DSH Voice SpeechPlan 契约
 
-> 状态：`.37` 起生产/消费拆分，`dsh-brief` 产 VoiceBrief，`dsh-voice` 只读；`.36` 的 `brief | read` 模式保留；`.35` 的结构化 `SpeechPlan` 仍是底座。目标是让语音只读“解释”，不读图片、表格、图表、流程图、URL、术语和中文说明标签；自动朗读和重播必须一致。
+> 状态：`.37` 起生产/消费拆分，`dsh-brief` 产 VoiceBrief，`dsh-voice` 只读；`0.9.0-desk.1` 起删除 `embedded` 过渡引擎，通用口播规则下沉到 `@zgsgs/dsh-speech`。目标是让语音只读“解释”，不读图片、表格、图表、流程图、URL、术语和中文说明标签；自动朗读和重播必须一致。
 
 ## 0.0 生产/消费边界（`.37` 起）
 
 - `dsh-voice` 只决定“怎么读”：清洗、句读、队列、播放；不再决定“读什么”。
 - `@zgsgs/dsh-brief` 负责“读什么”：在 `finish` 后产出一份 VoiceBrief v1 sidecar，`say` 是最终口播文本，`sourceHash` 是整轮正文的 content hash。
 - `@zgsgs/dsh-voice-contract` 只提供 schema 与 sidecar 读写；两个插件不互相 import，避免耦合。
-- `dsh-voice` 的 `brief.source: external` 读 sidecar；`embedded` 只用于过渡/回滚。
+- `dsh-voice` 只读 `brief.dir` 下的 sidecar；没有 `embedded` 回退，缺 sidecar 只按 `onMissing` 处理。
+- `@zgsgs/dsh-speech` 提供唯一一份 Markdown → 口播引擎；`dsh-voice` 与 `dsh-brief` 都不再保留副本。
 - sidecar 缺失时 `onMissing: read` 读清洗后的全文，`skip` 保持静默。
 - `read` 模式仍由 `dsh-voice` 自己清洗和逐句播放；这不是内容选择。
 - 手动重播 `/speak` 用同一 `sourceHash` 查 sidecar；首播与重播共用同一 `say`。
@@ -25,10 +26,10 @@
 - 短回复（≤80 字、无列表/表格）直接保留原文，不要压成残句。
 - 表格排名只对明确数值表做确定性排序，不猜数据结论；区间值（`35–40`、`4–6`）不参与排名；指标方向见 `tableRankingSpeech`。
 - 简报选句按结论/结果/限制/下一步打分，不机械取第一句；开场寒暄降权，限制句强制保留。
-- 简报的语言数据在 `src/brief-rules.zh.json`：role + weight + words、开场/限制/下一步词、指标方向词、动作词、播报模板。`speech.ts` 不内联这些词表；新增语言只加 `brief-rules.<locale>.json`。
+- 简报的语言数据在 `dsh-brief` 的 `src/brief-rules.zh.json`：role + weight + words、开场/限制/下一步词、指标方向词、动作词、播报模板。共享语音包不内联这些词表。
 - 数字 bullet 视为证据，不进入 brief；叙述性动作 bullet 最多两条。
 - 生成端可用 `<!-- dshv-brief: … -->` 覆盖整段简报。
-- 自动播放与手动重播共用 `speechForReply(raw, { mode })`；手动重播需要把 raw Markdown 一并送到 `/speak`。
+- 自动播放与手动重播共用 dsh-brief 产出的同一个 `say`；手动重播把 raw Markdown 一并送到 `/speak`，不再由 voice 重新摘要。
 
 ## 1. 为什么不再按中文标签剥字符串
 

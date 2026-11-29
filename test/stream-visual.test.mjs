@@ -1,7 +1,7 @@
 // Auto playback must speak visual captions in block order, and never speak
 // the image/chart/table itself. This is the first-play counterpart of replay.
 import { tapStream } from '../lib/index.js'
-import { cleanForSpeech } from '../lib/speech.js'
+import { cleanForSpeech } from '@zgsgs/dsh-speech'
 
 const spoken = []
 const queue = { enqueue(_sessionId, text) { spoken.push(text) } }

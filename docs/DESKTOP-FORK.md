@@ -118,13 +118,13 @@ node scripts/link-builtin-model.mjs
 - 职责拆分：`dsh-voice` 只读；`@zgsgs/dsh-brief` 负责选内容；中间走 `@zgsgs/dsh-voice-contract` 的 VoiceBrief v1 sidecar。
 - 新增 `brief.source`（默认 `external`）、`brief.dir`、`brief.timeoutMs`、`brief.onMissing`。
 - `brief` 模式按 `sessionId + sourceHash` 取 sidecar，读到 `say` 原样读；缺失按配置读全文或跳过。
-- 旧规则引擎只保留在 `embedded` 过渡模式，后续删除。
+- `0.9.0-desk.1` 已删除 `embedded` 与旧规则引擎；voice 只读 dsh-brief 的 sidecar。
 - 设置页分组文案改为「内容来源」。
 
 ## 0.8.2-desk.36.2
 
-- 简报语言规则迁到 `src/brief-rules.zh.json`，包含 role/权重、开场词、限制词、指标方向、动作词与播报模板。
-- `speech.ts` 不再内联中文关键词，只做通用句法判断与权重累加。
+- 简报语言规则现在只在 `dsh-brief/src/brief-rules.zh.json`，包含 role/权重、开场词、限制词、指标方向、动作词与播报模板。
+- 通用口播规则在 `@zgsgs/dsh-speech`，不内联中文简报关键词。
 - 行为与 `.36.1` 一致；新增语言加 `brief-rules.<locale>.json`。
 
 ## 0.8.2-desk.36.1

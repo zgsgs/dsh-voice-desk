@@ -1,4 +1,4 @@
-import { buildSpeechPlan, renderSpeechPlan, visualCaption } from './speech.ts'
+import { buildSpeechPlan, renderSpeechPlan, visualCaption } from '@zgsgs/dsh-speech'
 
 /**
  * DSH native assistant messages are a sequence of `text` / `tool-call`

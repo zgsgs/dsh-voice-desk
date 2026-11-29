@@ -44,8 +44,20 @@ DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 
 
 ## 安装
 
+先构建并打包，再把 tarball 装进目标 profile：
+
 ```sh
-dsh plugin --profile web add <repo-url-or-path>
+npm ci
+npm run build
+npm pack
+npm install --prefix <profile> ./zgsgs-dsh-voice-<version>.tgz
+```
+
+`dsh-voice` 的运行时依赖只有 `msedge-tts` 与 `sherpa-onnx`；`@zgsgs/dsh-speech`、`dsh-voice-contract` 与 `dsh-brief` 只用于构建和测试（`devDependencies`），通用口播引擎已内联进 `lib/index.js`，安装时不会解析相邻仓库的 `file:../` 路径。
+
+然后在 profile 的 `dsh.profile.bundles` 中加入 `@zgsgs/dsh-voice` 与 `@zgsgs/dsh-brief`，再启动：
+
+```sh
 dsh --profile web
 ```
 
@@ -128,8 +140,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       english: read                        # 固定全部朗读；英文不再跳过，保证两端一致
       mode: brief                          # brief=读 dsh-brief 产出的 VoiceBrief；read=朗读清洗后的全文
     brief:
-      source: external                     # external=读 @zgsgs/dsh-brief 的 sidecar；embedded=旧内置引擎过渡
-      dir: ~/.dsh/voice-briefs             # 必须和 dsh-brief 的 briefDir 一致
+      dir: ~/.dsh/voice-briefs             # 必须和 dsh-brief 的 briefDir 一致；内容选择只归 dsh-brief
       timeoutMs: 400                       # 等生产端写 sidecar 的上限；超时走 onMissing
       onMissing: read                      # read=读全文兜底；skip=保持静默
 

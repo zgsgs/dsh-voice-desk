@@ -1,5 +1,5 @@
 // Speech shaping unit test: Markdown cleanup + long-reply compression.
-import { cleanForSpeech, SpeechStreamShaper, speechForReply, tableToSpeech } from '../lib/speech.js'
+import { cleanForSpeech, SpeechStreamShaper, speechForReply, tableToSpeech } from '@zgsgs/dsh-speech'
 
 let failures = 0
 function assert(cond, label, extra) {

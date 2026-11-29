@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.9.0-desk.1] — 2026-11-29
+
+### Changed
+- 删除 `brief.source` / `embedded` 过渡引擎；voice 只消费 `dsh-brief` 的 VoiceBrief sidecar，缺 sidecar 按 `onMissing` 处理。
+- 删除插件内 1400 行重复 `speech.ts`、`buildVoiceBrief`、`tableRankingSpeech` 与 `brief-rules.zh.json`；通用 Markdown → 口播引擎改由 `@zgsgs/dsh-speech` 提供。
+- `SpeechOptions` 不再承载 `mode`；voice 本地定义 `VoiceSpeechOptions`，共享引擎只负责“怎么读”。
+
+### Removed
+- 删除只服务 embedded 的两组测试；外部 sidecar / e2e / SpeechPlan / 流式测试全部保留。
+
+### Build
+- 运行时依赖只保留 `msedge-tts` 与 `sherpa-onnx`；`@zgsgs/dsh-speech`、`dsh-voice-contract`、`dsh-brief` 降为构建/测试期 devDependencies，构建产物自包含。
+
 ## [0.8.2-desk.39.5] — 2026-11-29
 
 ### Fixed
