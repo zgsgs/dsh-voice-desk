@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.10.0-desk.4] — 2026-11-30
+
+### Added
+- **朗读高亮增加绿字模式**：设置页可在「背景 / 绿字」间切换。背景模式保留原黄色 60% 与颜色/透明度调节；绿字模式背景透明、文字默认 `#7ee787`，可单独改文字颜色。
+- 两种模式的外观各自持久化；旧 `{color, opacity}` 本地记录按背景模式兼容读取。浅色主题下绿字自动压深，深色主题保持亮绿。
+- CSS Custom Highlight API 与 DSH 桌面壳的内联 span 两条绘制路径都支持绿字，并补了 620px 以下的设置行纵向布局，避免窄屏横向溢出。
+
+### Tests
+- `highlight-settings.test.ts` 覆盖默认值、模式切换、文字色持久化与旧记录兼容；`client.test.tsx` 覆盖「背景 ↔ 绿字」切换与控件显隐。
+- `npm run build`、`npm test` 全绿：host 19 组、client 109 例。
+- 真实 `VoiceSettings` 组件 headless 视觉检查（800px / 390px CDP，深色与浅色）与真实结构绿字高亮回归截图。
+
 ## [0.10.0-desk.3] — 2026-11-30
 
 ### Fixed

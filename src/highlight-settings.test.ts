@@ -7,7 +7,9 @@ import {
   highlightSettings,
   resetHighlight,
   setHighlightColor,
+  setHighlightMode,
   setHighlightOpacity,
+  setHighlightTextColor,
 } from './highlight-settings.ts'
 
 describe('highlight appearance settings', () => {
@@ -15,19 +17,20 @@ describe('highlight appearance settings', () => {
     localStorage.clear()
     __resetHighlightCache()
     document.documentElement.removeAttribute('style')
+    document.documentElement.removeAttribute('data-dshv-highlight-mode')
   })
 
-  it('defaults to a 60% yellow background', () => {
-    expect(highlightSettings()).toEqual({ color: '#ffd400', opacity: 60 })
-    expect(DEFAULT_HIGHLIGHT).toEqual({ color: '#ffd400', opacity: 60 })
+  it('defaults to a 60% yellow background with a green text preset', () => {
+    expect(highlightSettings()).toEqual({ mode: 'background', color: '#ffd400', opacity: 60, textColor: '#7ee787' })
+    expect(DEFAULT_HIGHLIGHT).toEqual({ mode: 'background', color: '#ffd400', opacity: 60, textColor: '#7ee787' })
   })
 
   it('stores a new color and opacity', () => {
     expect(setHighlightColor('#4D6BFE')).toBe(true)
     expect(setHighlightOpacity(35)).toBe(true)
-    expect(highlightSettings()).toEqual({ color: '#4d6bfe', opacity: 35 })
+    expect(highlightSettings()).toEqual({ mode: 'background', color: '#4d6bfe', opacity: 35, textColor: '#7ee787' })
     expect(JSON.parse(localStorage.getItem('dsh-voice:highlight')!)).toEqual({
-      color: '#4d6bfe', opacity: 35,
+      mode: 'background', color: '#4d6bfe', opacity: 35, textColor: '#7ee787',
     })
   })
 
@@ -42,15 +45,27 @@ describe('highlight appearance settings', () => {
   })
 
   it('applies the appearance as CSS variables for both API and inline paths', () => {
-    applyHighlightTheme({ color: '#ffd400', opacity: 60 })
+    applyHighlightTheme({ mode: 'background', color: '#ffd400', opacity: 60, textColor: '#7ee787' })
     expect(document.documentElement.style.getPropertyValue('--dshv-highlight-color')).toBe('#ffd400')
     expect(document.documentElement.style.getPropertyValue('--dshv-highlight-opacity')).toBe('60%')
+    expect(document.documentElement.style.getPropertyValue('--dshv-highlight-text-color')).toBe('#7ee787')
+    expect(document.documentElement.dataset.dshvHighlightMode).toBe('background')
+  })
+
+  it('switches to green text without touching the marker settings', () => {
+    expect(setHighlightMode('text')).toBe(true)
+    expect(setHighlightTextColor('#7EE787')).toBe(true)
+    expect(highlightSettings()).toEqual({ mode: 'text', color: '#ffd400', opacity: 60, textColor: '#7ee787' })
+    expect(document.documentElement.dataset.dshvHighlightMode).toBe('text')
+    expect(setHighlightMode('background')).toBe(true)
+    expect(highlightSettings().color).toBe('#ffd400')
+    expect(highlightSettings().opacity).toBe(60)
   })
 
   it('resets to the default yellow', () => {
     setHighlightColor('#123456')
     setHighlightOpacity(80)
     resetHighlight()
-    expect(highlightSettings()).toEqual({ color: '#ffd400', opacity: 60 })
+    expect(highlightSettings()).toEqual({ mode: 'background', color: '#ffd400', opacity: 60, textColor: '#7ee787' })
   })
 })

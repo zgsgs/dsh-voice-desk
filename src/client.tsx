@@ -7,7 +7,9 @@ import {
   highlightSettings,
   resetHighlight,
   setHighlightColor,
+  setHighlightMode,
   setHighlightOpacity,
+  setHighlightTextColor,
   subscribeHighlight,
   type HighlightSettings,
 } from './highlight-settings.ts'
@@ -949,28 +951,51 @@ export function VoiceSettings(): React.ReactElement {
         <div className="dshv-setting-copy">
           <div className="dshv-setting-label">朗读高亮</div>
           <div className="dshv-setting-hint">
-            当前朗读句的背景色，默认黄色、60% 不透明度。颜色和透明度修改后立即生效。
+            {highlight.mode === 'text'
+              ? '当前朗读句改为文字色，背景保持透明；默认绿色 #7ee787，可改文字颜色。'
+              : '当前朗读句的背景色，默认黄色、60% 不透明度。颜色和透明度修改后立即生效。'}
           </div>
         </div>
         <div className="dshv-highlight-controls">
+          <div className="dshv-opts dshv-highlight-modes" role="group" aria-label="朗读高亮样式">
+            <button type="button" className="dshv-opt" data-active={highlight.mode === 'background' ? 'true' : undefined}
+              aria-pressed={highlight.mode === 'background'}
+              onClick={() => { setHighlightMode('background') }}>
+              背景
+            </button>
+            <button type="button" className="dshv-opt" data-active={highlight.mode === 'text' ? 'true' : undefined}
+              aria-pressed={highlight.mode === 'text'}
+              onClick={() => { setHighlightMode('text') }}>
+              绿字
+            </button>
+          </div>
           <input
             className="dshv-highlight-color"
             type="color"
-            aria-label="朗读高亮颜色"
-            value={highlight.color}
-            onChange={(e) => { setHighlightColor(e.target.value) }}
+            aria-label={highlight.mode === 'text' ? '朗读高亮文字颜色' : '朗读高亮颜色'}
+            value={highlight.mode === 'text' ? highlight.textColor : highlight.color}
+            onChange={(e) => {
+              if (highlight.mode === 'text') setHighlightTextColor(e.target.value)
+              else setHighlightColor(e.target.value)
+            }}
           />
-          <input
-            className="dshv-highlight-range"
-            type="range"
-            min={10}
-            max={90}
-            step={1}
-            aria-label="朗读高亮透明度"
-            value={highlight.opacity}
-            onChange={(e) => { setHighlightOpacity(Number(e.target.value)) }}
-          />
-          <span className="dshv-highlight-value">{highlight.opacity}%</span>
+          {highlight.mode === 'background' ? (
+            <>
+              <input
+                className="dshv-highlight-range"
+                type="range"
+                min={10}
+                max={90}
+                step={1}
+                aria-label="朗读高亮透明度"
+                value={highlight.opacity}
+                onChange={(e) => { setHighlightOpacity(Number(e.target.value)) }}
+              />
+              <span className="dshv-highlight-value">{highlight.opacity}%</span>
+            </>
+          ) : (
+            <span className="dshv-highlight-value">文字色</span>
+          )}
           <button type="button" className="dshv-opt" onClick={() => resetHighlight()}>默认</button>
         </div>
       </div>
@@ -1268,6 +1293,13 @@ const UI_CSS = `
   background-color: color-mix(in srgb, var(--dshv-highlight-color, #ffd400) var(--dshv-highlight-opacity, 60%), transparent);
   color: inherit;
 }
+:root[data-dshv-highlight-mode='text'] ::highlight(dshv-speaking) {
+  background-color: transparent;
+  color: var(--dshv-highlight-text-color, #7ee787);
+}
+:root[data-dshv-highlight-mode='text'] body:not([data-ds-dark-theme]) ::highlight(dshv-speaking) {
+  color: color-mix(in srgb, var(--dshv-highlight-text-color, #7ee787) 62%, #1f2328);
+}
 /* Fallback when CSS.Highlight is unavailable: wrap the sentence's text nodes
    in inline spans, so the marker stays inside the paragraph and scrolls with
    it. No fixed overlay, no detached boxes. */
@@ -1277,6 +1309,13 @@ const UI_CSS = `
   border-radius: 2px;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+:root[data-dshv-highlight-mode='text'] .dshv-speaking-inline {
+  background-color: transparent;
+  color: var(--dshv-highlight-text-color, #7ee787);
+}
+:root[data-dshv-highlight-mode='text'] body:not([data-ds-dark-theme]) .dshv-speaking-inline {
+  color: color-mix(in srgb, var(--dshv-highlight-text-color, #7ee787) 62%, #1f2328);
 }
 /* Voice settings tab inside the Plugins settings section. */
 .dshv-settings {
@@ -1338,10 +1377,15 @@ const UI_CSS = `
 .dshv-speech-capability { grid-column: 1 / -1; margin: -2px 0 2px 72px; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-tertiary, #8b949e) }
 .dshv-speech-toggles { grid-column: 1 / -1 }
 @media (max-width: 620px) {
+  .dshv-setting { flex-direction: column; align-items: stretch; gap: 8px }
+  .dshv-setting-copy { width: 100% }
+  .dshv-highlight-controls { margin-top: 0 }
+  .dshv-highlight-range { flex: 1 1 120px; width: auto; min-width: 100px }
   .dshv-speech-controls { grid-template-columns: 1fr }
 }
 .dshv-setting-copy { min-width: 0; flex: none }
 .dshv-highlight-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap }
+.dshv-highlight-modes { flex: none }
 .dshv-highlight-color {
   width: 36px; height: 28px; padding: 2px; box-sizing: border-box; cursor: pointer;
   border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));

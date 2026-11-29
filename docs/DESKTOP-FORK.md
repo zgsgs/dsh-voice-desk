@@ -111,6 +111,12 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.10.0-desk.4
+
+- 朗读高亮增加「背景 / 绿字」模式：背景沿用黄色 60% 与透明度；绿字背景透明、默认 `#7ee787`，文字色独立持久化。
+- `applyHighlightTheme()` 写入 `data-dshv-highlight-mode` 与 `--dshv-highlight-text-color`；Custom Highlight API 和内联 span 两条路径同时生效，浅色主题自动压深。
+- 设置页增加模式分段按钮与文字色输入；620px 以下把设置行改为纵向，避免窄屏横向溢出。
+
 ## 0.10.0-desk.3
 
 - 朗读高亮只在当前助手回复的 `data-chat-turn` 内搜索：自动朗读取最新 turn；单条重播按 `messageId` 找到对应 turn。

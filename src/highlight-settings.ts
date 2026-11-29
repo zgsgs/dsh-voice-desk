@@ -2,17 +2,31 @@
  * Read-along highlight appearance, kept in localStorage so changing it
  * takes effect immediately without restarting the host.
  *
- * Default is a 60%-opaque yellow: visible on both light and dark transcripts,
- * but still readable through the text.
+ * Two styles share one setting record:
+ * - `background`: a translucent marker behind the text (default yellow 60%).
+ * - `text`: the text itself turns green; the background stays transparent.
+ *
+ * The two colors/opacities are stored independently, so switching styles does
+ * not destroy the other mode's custom appearance.
  */
+export type HighlightMode = 'background' | 'text'
+
 export interface HighlightSettings {
-  /** #rrggbb, used as the background tint. */
+  mode: HighlightMode
+  /** #rrggbb, background tint in `background` mode. */
   color: string
   /** Background opacity in percent (10–90). */
   opacity: number
+  /** #rrggbb, text color in `text` mode. */
+  textColor: string
 }
 
-export const DEFAULT_HIGHLIGHT: HighlightSettings = { color: '#ffd400', opacity: 60 }
+export const DEFAULT_HIGHLIGHT: HighlightSettings = {
+  mode: 'background',
+  color: '#ffd400',
+  opacity: 60,
+  textColor: '#7ee787',
+}
 
 const HIGHLIGHT_KEY = 'dsh-voice:highlight'
 let highlightOverride: HighlightSettings | null = null
@@ -27,15 +41,27 @@ function clampOpacity(value: unknown): number | null {
   return Math.min(90, Math.max(10, Math.round(value)))
 }
 
+function normalize(parsed: Partial<HighlightSettings>): HighlightSettings | null {
+  if (!validColor(parsed.color)) return null
+  const opacity = clampOpacity(parsed.opacity)
+  if (opacity === null) return null
+  return {
+    mode: parsed.mode === 'text' ? 'text' : 'background',
+    color: parsed.color.toLowerCase(),
+    opacity,
+    textColor: validColor(parsed.textColor) ? parsed.textColor.toLowerCase() : DEFAULT_HIGHLIGHT.textColor,
+  }
+}
+
 export function highlightSettings(): HighlightSettings {
   if (highlightOverride !== null) return highlightOverride
   try {
     const raw = localStorage.getItem(HIGHLIGHT_KEY)
     if (raw !== null) {
       const parsed = JSON.parse(raw) as Partial<HighlightSettings>
-      if (validColor(parsed.color) && clampOpacity(parsed.opacity) !== null) {
-        return { color: parsed.color.toLowerCase(), opacity: clampOpacity(parsed.opacity)! }
-      }
+      const settings = normalize(parsed)
+      // Old records only had color+opacity; keep them on the marker style.
+      if (settings !== null) return settings
     }
   } catch {
     // Corrupt JSON / storage disabled: fall through to the defaults.
@@ -66,6 +92,19 @@ export function setHighlightColor(color: string): boolean {
   return true
 }
 
+/** Returns false when the text color is not a plain #rrggbb value. */
+export function setHighlightTextColor(color: string): boolean {
+  if (!validColor(color)) return false
+  save({ ...highlightSettings(), textColor: color.toLowerCase() })
+  return true
+}
+
+export function setHighlightMode(mode: HighlightMode): boolean {
+  if (mode !== 'background' && mode !== 'text') return false
+  save({ ...highlightSettings(), mode })
+  return true
+}
+
 /** Opacity is clamped to 10–90%; the stored value is rounded. */
 export function setHighlightOpacity(opacity: number): boolean {
   const clamped = clampOpacity(opacity)
@@ -81,8 +120,11 @@ export function resetHighlight(): void {
 /** Push the current appearance into CSS variables consumed by the styles. */
 export function applyHighlightTheme(settings: HighlightSettings = highlightSettings()): void {
   if (typeof document === 'undefined') return
-  document.documentElement.style.setProperty('--dshv-highlight-color', settings.color)
-  document.documentElement.style.setProperty('--dshv-highlight-opacity', `${settings.opacity}%`)
+  const root = document.documentElement
+  root.dataset.dshvHighlightMode = settings.mode
+  root.style.setProperty('--dshv-highlight-color', settings.color)
+  root.style.setProperty('--dshv-highlight-opacity', `${settings.opacity}%`)
+  root.style.setProperty('--dshv-highlight-text-color', settings.textColor)
 }
 
 /** Test hook: drop the module cache so localStorage is the only source. */

@@ -964,6 +964,20 @@ describe('VoiceSettings', () => {
     expect(localStorage.getItem('dsh-voice:speech')).toBeNull()
   })
 
+  it('switches between background marker and green text', () => {
+    render(<VoiceSettings />)
+    fireEvent.click(screen.getByText('绿字'))
+    expect(highlightSettings().mode).toBe('text')
+    expect(document.documentElement.dataset.dshvHighlightMode).toBe('text')
+    expect(screen.getByLabelText('朗读高亮文字颜色')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('朗读高亮文字颜色'), { target: { value: '#7ee787' } })
+    expect(highlightSettings().textColor).toBe('#7ee787')
+    fireEvent.click(screen.getByText('背景'))
+    expect(highlightSettings().mode).toBe('background')
+    expect(highlightSettings().color).toBe('#ffd400')
+    expect(highlightSettings().opacity).toBe(60)
+  })
+
   it('changes the read-along color and opacity from the settings tab', () => {
     render(<VoiceSettings />)
     fireEvent.change(screen.getByLabelText('朗读高亮颜色'), { target: { value: '#4d6bfe' } })
