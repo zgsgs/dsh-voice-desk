@@ -28,6 +28,16 @@ assert.equal(raw.version, 1)
 assert.equal(raw.voice, settings.voice)
 assert.equal(raw.updatedAt.length > 10, true)
 
+// A custom-provider voice is optional and must round-trip, including an
+// explicit empty value that clears the profile override.
+const withCustom = { ...settings, ttsVoice: 'alloy' }
+store.save(withCustom)
+assert.deepEqual(store.load(), withCustom)
+store.save({ ...settings, ttsVoice: '' })
+assert.deepEqual(store.load(), { ...settings, ttsVoice: '' })
+store.save(settings)
+assert.equal(JSON.parse(readFileSync(file, 'utf8')).ttsVoice, undefined)
+
 // Corrupt JSON and an old version must not throw or resurrect stale values.
 writeFileSync(file, '{not json')
 assert.equal(store.load(), null)

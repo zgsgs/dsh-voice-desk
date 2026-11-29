@@ -163,9 +163,13 @@ export class TtsQueue {
         : [new EdgeTtsProvider()]
   }
 
-  private voiceFor(item: QueuedSentence): string {
-    if (this.providerVoice) return this.providerVoice
-    return this.singleVoice ? this.voices.zh : this.voices[item.lang]
+  private voiceFor(item: QueuedSentence, provider: TtsProvider): string {
+    const edgeVoice = this.singleVoice ? this.voices.zh : this.voices[item.lang]
+    // Edge always gets an Edge voice. A custom provider gets its own ID; if it
+    // is empty we still send the Edge voice as a last-resort default rather
+    // than an empty string the server will reject.
+    if (provider.id === 'edge') return edgeVoice
+    return this.providerVoice || edgeVoice
   }
 
   /** Runtime provider voice change; Edge voices keep their own slot. */
@@ -186,7 +190,7 @@ export class TtsQueue {
       try {
         return await provider.synthesize({
           text: item.text,
-          voice: this.voiceFor(item),
+          voice: this.voiceFor(item, provider),
           prosody: this.prosody,
         })
       } catch (e) {
@@ -199,7 +203,9 @@ export class TtsQueue {
   }
 
   private cacheKey(item: QueuedSentence): string {
-    const voice = this.voices[item.lang]
+    // Provider voice is part of the key: switching alloy -> echo must not
+    // replay audio synthesized for the previous speaker.
+    const voice = this.providerVoice || this.voices[item.lang]
     return `${item.lang}\u0000${voice}\u0000${this.prosody.rate}\u0000${this.prosody.volume}\u0000${item.text}`
   }
 
@@ -281,8 +287,9 @@ export class TtsQueue {
 
   /** Open the primary provider before the first sentence needs it. */
   prewarm(lang: SpeechLang = 'zh'): void {
-    const voice = this.singleVoice ? this.voices.zh : this.voices[lang]
+    const edgeVoice = this.singleVoice ? this.voices.zh : this.voices[lang]
     for (const provider of this.providers) {
+      const voice = provider.id === 'edge' ? edgeVoice : (this.providerVoice || edgeVoice)
       try {
         provider.prewarm?.(voice, this.prosody)
       } catch {

@@ -883,6 +883,46 @@ describe('VoiceSettings', () => {
     })
   })
 
+  it('shows the custom provider voice and keeps the Edge fallback separate', async () => {
+    const customHost = {
+      ...hostConfig,
+      voice: 'zh-CN-XiaoyiNeural',
+      tts: {
+        provider: 'openai-compatible',
+        model: 'fake-tts',
+        voice: 'alloy',
+        fallback: 'edge',
+      },
+    }
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => url.endsWith('/config')
+        ? customHost
+        : { ok: true, persisted: true, settings: { tts: { voice: 'echo' } } },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<VoiceSettings />)
+
+    const input = await screen.findByLabelText('自定义 TTS 服务音色') as HTMLInputElement
+    expect(input.value).toBe('alloy')
+    expect(screen.queryByLabelText('朗读音色')).toBeNull()
+    const fallback = screen.getByLabelText('Edge 回退音色') as HTMLSelectElement
+    expect(fallback.value).toBe('zh-CN-XiaoyiNeural')
+    expect(screen.getByText(/当前服务 openai-compatible/)).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: ' echo ' } })
+    fireEvent.click(screen.getByText('应用'))
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith('/dsh-voice-api/settings', expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ ttsVoice: 'echo' }),
+      }))
+    })
+    await waitFor(() => expect((screen.getByLabelText('自定义 TTS 服务音色') as HTMLInputElement).value).toBe('echo'))
+    expect(screen.getByText('已应用')).toBeTruthy()
+  })
+
   it('changes rate, volume and auto-read without writing a browser copy', () => {
     localStorage.setItem('dsh-voice:speech', JSON.stringify({
       voice: 'zh-CN-YunxiNeural',

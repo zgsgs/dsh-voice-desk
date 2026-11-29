@@ -147,6 +147,7 @@ console.log('  ok  routes registered')
     volume: 80,
     autoRead: false,
     english: 'skip',
+    ttsVoice: 'alloy',
   }))
   handlers.end()
   if (status !== 200) throw new Error(`settings status ${status}`)
@@ -160,14 +161,22 @@ console.log('  ok  routes registered')
   if (parsed.settings.english !== 'read') {
     throw new Error('settings accepted English skip: ' + body)
   }
+  if (parsed.settings.tts?.voice !== 'alloy') {
+    throw new Error('settings did not apply the custom-provider voice: ' + body)
+  }
   console.log('  ok  /settings applies rate/volume and an allowlisted voice')
+  console.log('  ok  /settings applies the custom-provider voice')
 
   const persisted = JSON.parse(readFileSync(join(stateDir, 'settings.json'), 'utf8'))
   if (persisted.voice !== 'zh-CN-XiaoyiNeural' || persisted.rate !== 1.2 || persisted.volume !== 80) {
     throw new Error('settings were not persisted host-side: ' + JSON.stringify(persisted))
   }
   if (persisted.autoRead !== false) throw new Error('autoRead was not persisted: ' + JSON.stringify(persisted))
+  if (persisted.ttsVoice !== 'alloy') {
+    throw new Error('custom-provider voice was not persisted: ' + JSON.stringify(persisted))
+  }
   console.log('  ok  /settings persists host-side settings')
+  console.log('  ok  /settings persists the custom-provider voice')
 
   // A removed one-language voice must not be accepted, even if an old client
   // still has it in its dropdown.
@@ -217,6 +226,9 @@ console.log('  ok  routes registered')
     basePath: '/restart-voice',
     reply: { mode: 'auto' },
   }
+  // Prove the saved custom voice beats a fresh profile value, not just that
+  // the previous apply() mutated the in-memory config object.
+  restartConfig.tts.voice = ''
   apply(restartCtx, restartConfig)
   const restartCfgRoute = restartRoutes.find((r) => r.path === '/restart-voice/config')
   if (!restartCfgRoute) throw new Error('restart config route missing')
@@ -229,7 +241,11 @@ console.log('  ok  routes registered')
   if (restarted.reply?.mode !== 'manual') {
     throw new Error('restart lost autoRead=false: ' + restartBody)
   }
+  if (restarted.tts?.voice !== 'alloy') {
+    throw new Error('restart lost the custom-provider voice: ' + restartBody)
+  }
   console.log('  ok  host restart keeps voice/rate/volume/auto-read')
+  console.log('  ok  host restart keeps the custom-provider voice')
 
   // A settings file written before the one-language voices were removed must
   // fall back to Xiaoxiao and be repaired on disk, not keep an unusable voice.
@@ -383,6 +399,10 @@ if (frames.length < 2) throw new Error(`expected 2 voice frames, got ${frames.le
 if (frames.some((f) => f.sessionId !== 'sess-1')) throw new Error('wrong sessionId on frame')
 if (frames[0].text !== '这是第一句说完。') throw new Error('first sentence wrong: ' + frames[0].text)
 if (!frames.every((f) => f.audio && f.audio.length > 100)) throw new Error('audio payload missing')
+if (!fakeTts.calls.length || fakeTts.calls.some((c) => c.body.voice !== 'alloy')) {
+  throw new Error('custom provider received a stale voice: ' + JSON.stringify(fakeTts.calls.map((c) => c.body.voice)))
+}
+console.log('  ok  custom provider synthesized with the saved voice:', 'alloy')
 
 console.log('\nALL HOST INTEGRATION TESTS PASSED')
 process.exit(0)

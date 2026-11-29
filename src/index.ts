@@ -122,6 +122,15 @@ function clampVolume(value: number): number {
   return Math.min(VOLUME_MAX, Math.max(VOLUME_MIN, Math.round(value)))
 }
 
+/** Provider voice IDs are free-form, but must stay one short printable token. */
+function normalizeTtsVoice(value: string): string {
+  return value
+    .replace(/[\u0000-\u001f\u007f]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, 120)
+}
+
 /**
  * Where the host-owned speech settings live.
  *
@@ -305,6 +314,8 @@ export function apply(ctx: Context, config: Config): void {
   // live in a host-owned file so a DSH restart no longer resets the voice.
   const settingsStore = new VoiceSettingsStore(resolveVoiceSettingsPath(ctx))
   const savedSettings = settingsStore.load()
+  /** Undefined: profile owns the custom voice; string: host settings override it. */
+  let savedTtsVoice = savedSettings?.ttsVoice
   let settingsNeedsRewrite = false
   if (savedSettings) {
     if ((VOICE_IDS as readonly string[]).includes(savedSettings.voice)) {
@@ -335,6 +346,7 @@ export function apply(ctx: Context, config: Config): void {
         volume: config.volume,
         autoRead: config.reply.mode === 'auto',
         mode: speech.mode ?? 'brief',
+        ...(savedSettings.ttsVoice === undefined ? {} : { ttsVoice: savedSettings.ttsVoice }),
       })
     } catch (error) {
       // Same rule as the settings endpoint: a read-only profile must not stop
@@ -379,17 +391,21 @@ export function apply(ctx: Context, config: Config): void {
     // eslint-disable-next-line no-console
     console.warn('[dsh-voice] tts.baseUrl is empty; using the free Edge provider')
   }
+  // A voice saved from the settings tab wins only for a real custom provider;
+  // on Edge it is dormant so a later profile/provider change can use it.
+  if (config.tts.provider === 'openai-compatible' && savedTtsVoice !== undefined) {
+    config.tts.voice = savedTtsVoice
+  }
   const providers = buildProviders(config.tts)
   const queue = new TtsQueue({
-    // A custom provider's voice wins; empty means reuse the Edge voice.
-    voice: config.tts.voice || config.voice,
+    // Edge slot always holds the Edge voice. Custom providers get their own
+    // `providerVoice`; keeping them separate makes Edge fallback usable again.
+    voice: config.voice,
     voiceEn: config.voiceEn,
     prosody: { rate: initialRate, volume: initialVolume },
     singleVoice: config.voiceMode === 'single',
     provider: providers,
-    providerVoice: config.tts.provider === 'openai-compatible'
-      ? config.tts.voice || config.voice
-      : config.voice,
+    providerVoice: config.tts.provider === 'openai-compatible' ? config.tts.voice : '',
   })
   /** Last voice applied to the queue; avoids reopening the socket on no-op. */
   let queueVoice = config.voice
@@ -577,6 +593,17 @@ export function apply(ctx: Context, config: Config): void {
               ? patch.voice
               : config.voice
             const voiceEn = config.voiceEn
+            // Only a real custom provider consumes a provider voice. Ignoring
+            // it on Edge keeps the profile's dormant custom voice intact for a
+            // later provider switch instead of overwriting it with an Edge ID.
+            const ttsVoice = typeof patch.ttsVoice === 'string'
+              ? normalizeTtsVoice(patch.ttsVoice)
+              : undefined
+            if (config.tts.provider === 'openai-compatible' && ttsVoice !== undefined) {
+              config.tts.voice = ttsVoice
+              savedTtsVoice = ttsVoice
+              queue.updateProviderVoice(ttsVoice)
+            }
             const rate = typeof patch.rate === 'number' ? clampRate(patch.rate) : config.rate
             const volume = typeof patch.volume === 'number' ? clampVolume(patch.volume) : config.volume
             if (typeof patch.autoRead === 'boolean') {
@@ -601,6 +628,7 @@ export function apply(ctx: Context, config: Config): void {
               volume,
               autoRead: config.reply.mode === 'auto',
               mode: speech.mode ?? 'brief',
+              ...(savedTtsVoice === undefined ? {} : { ttsVoice: savedTtsVoice }),
             }
             let persistedOk = true
             try {

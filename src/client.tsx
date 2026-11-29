@@ -108,6 +108,41 @@ export interface SpeechSettings {
   /** brief: short human summary; read: cleaned full reply. */
   mode: 'brief' | 'read'
 }
+/** Provider-owned backend plus the custom voice the user can edit. */
+export interface HostTtsInfo {
+  provider: 'edge' | 'openai-compatible'
+  model: string
+  voice: string
+  fallback: 'none' | 'edge'
+}
+export function ttsInfoFromHost(c: HostConfig): HostTtsInfo {
+  return {
+    provider: c.tts?.provider === 'openai-compatible' ? 'openai-compatible' : 'edge',
+    model: typeof c.tts?.model === 'string' && c.tts.model.trim() ? c.tts.model.trim() : 'tts-1',
+    voice: typeof c.tts?.voice === 'string' ? c.tts.voice.trim() : '',
+    fallback: c.tts?.fallback === 'none' ? 'none' : 'edge',
+  }
+}
+function normalizeProviderVoice(value: string): string {
+  return value.replace(/\s+/gu, ' ').trim().slice(0, 120)
+}
+export type TtsVoiceSaveResult = 'saved' | 'applied' | 'failed'
+/** Persist a custom-provider voice through the host settings endpoint. */
+export async function setProviderVoice(voice: string): Promise<TtsVoiceSaveResult> {
+  try {
+    const res = await fetch(apiUrl('/settings'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ttsVoice: normalizeProviderVoice(voice) }),
+    })
+    if (!res.ok) return 'failed'
+    const data = await res.json() as { ok?: boolean; persisted?: boolean }
+    if (data?.ok !== true) return 'failed'
+    return data.persisted === false ? 'applied' : 'saved'
+  } catch {
+    return 'failed'
+  }
+}
 export const DEFAULT_SPEECH: SpeechSettings = {
   voice: DEFAULT_VOICE,
   rate: 1,
@@ -773,6 +808,10 @@ export function VoiceSettings(): React.ReactElement {
   const [capturing, setCapturing] = useState<keyof ShortcutSettings | null>(null)
   const [keyError, setKeyError] = useState<string | null>(null)
   const [speechError, setSpeechError] = useState<string | null>(null)
+  const [ttsInfo, setTtsInfo] = useState<HostTtsInfo | null>(null)
+  const [ttsVoice, setTtsVoiceState] = useState('')
+  const [ttsVoiceSaved, setTtsVoiceSaved] = useState('')
+  const [ttsVoiceBusy, setTtsVoiceBusy] = useState(false)
   useEffect(() => {
     const sync = (): void => setKeysState(shortcutSettings())
     sync()
@@ -797,7 +836,13 @@ export function VoiceSettings(): React.ReactElement {
     let cancelled = false
     loadConfig()
       .then((c) => {
-        if (!cancelled) adoptHostSpeech(c)
+        if (!cancelled) {
+          adoptHostSpeech(c)
+          const info = ttsInfoFromHost(c)
+          setTtsInfo(info)
+          setTtsVoiceState(info.voice)
+          setTtsVoiceSaved(info.voice)
+        }
       })
       .catch(() => {
         if (!cancelled) setSpeechError('无法读取宿主朗读设置，当前使用本地默认值')
@@ -836,6 +881,22 @@ export function VoiceSettings(): React.ReactElement {
   const updateSpeech = (patch: Partial<SpeechSettings>): void => {
     setSpeechSetting(patch)
     setSpeechError(null)
+  }
+  const isCustomTts = ttsInfo?.provider === 'openai-compatible'
+  const ttsVoiceDirty = normalizeProviderVoice(ttsVoice) !== ttsVoiceSaved
+  const applyProviderVoice = async (): Promise<void> => {
+    if (ttsVoiceBusy) return
+    setTtsVoiceBusy(true)
+    const result = await setProviderVoice(ttsVoice)
+    setTtsVoiceBusy(false)
+    if (result === 'failed') {
+      setSpeechError('服务音色没有保存成功，请检查宿主是否在线')
+      return
+    }
+    const normalized = normalizeProviderVoice(ttsVoice)
+    setTtsVoiceState(normalized)
+    setTtsVoiceSaved(normalized)
+    setSpeechError(result === 'applied' ? '已应用，但无法写入设置文件；重启后会恢复 profile 值' : null)
   }
   return (
     <section className="dshv-settings" aria-label="语音回复">
@@ -912,27 +973,83 @@ export function VoiceSettings(): React.ReactElement {
           {speechError === null ? null : <div className="dshv-setting-error" role="alert">{speechError}</div>}
         </div>
         <div className="dshv-speech-controls">
-          <label className="dshv-speech-row dshv-speech-row-wide">
-            <span>音色</span>
-            <select
-              className="dshv-speech-select"
-              aria-label="朗读音色"
-              value={speech.voice}
-              onChange={(e) => {
-                if (!setVoice(e.target.value)) setSpeechError('这个音色不可用，请换一个')
-                else setSpeechError(null)
-              }}
-            >
-              {VOICE_OPTIONS.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}{v.id === DEFAULT_VOICE ? '（默认）' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="dshv-speech-capability" role="note">
-            {VOICE_CAPABILITY_HINT}
-          </div>
+          {isCustomTts ? (
+            <>
+              <label className="dshv-speech-row dshv-speech-row-wide">
+                <span>音色</span>
+                <input
+                  className="dshv-speech-input"
+                  aria-label="自定义 TTS 服务音色"
+                  value={ttsVoice}
+                  placeholder="例如 alloy / qwen3-tts / 你的本地音色名"
+                  onChange={(e) => { setTtsVoiceState(e.target.value); setSpeechError(null) }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); void applyProviderVoice() }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="dshv-opt"
+                  disabled={ttsVoiceBusy || !ttsVoiceDirty}
+                  onClick={() => void applyProviderVoice()}
+                >
+                  {ttsVoiceBusy ? '保存中…' : ttsVoiceDirty ? '应用' : '已应用'}
+                </button>
+              </label>
+              <div className="dshv-speech-capability" role="note">
+                当前服务 {ttsInfo?.provider} · {ttsInfo?.model}。音色 ID 由服务端决定；留空会沿用晓晓，服务端可能拒绝。
+              </div>
+              {ttsInfo?.fallback === 'edge' ? (
+                <>
+                  <label className="dshv-speech-row dshv-speech-row-wide">
+                    <span>回退音色</span>
+                    <select
+                      className="dshv-speech-select"
+                      aria-label="Edge 回退音色"
+                      value={speech.voice}
+                      onChange={(e) => {
+                        if (!setVoice(e.target.value)) setSpeechError('这个音色不可用，请换一个')
+                        else setSpeechError(null)
+                      }}
+                    >
+                      {VOICE_OPTIONS.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}{v.id === DEFAULT_VOICE ? '（默认）' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="dshv-speech-capability" role="note">
+                    自定义服务失败时回退免费 Edge；回退音色只影响 Edge，不改变上面的服务音色。
+                  </div>
+                </>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <label className="dshv-speech-row dshv-speech-row-wide">
+                <span>音色</span>
+                <select
+                  className="dshv-speech-select"
+                  aria-label="朗读音色"
+                  value={speech.voice}
+                  onChange={(e) => {
+                    if (!setVoice(e.target.value)) setSpeechError('这个音色不可用，请换一个')
+                    else setSpeechError(null)
+                  }}
+                >
+                  {VOICE_OPTIONS.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}{v.id === DEFAULT_VOICE ? '（默认）' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="dshv-speech-capability" role="note">
+                {VOICE_CAPABILITY_HINT}
+              </div>
+            </>
+          )}
           <label className="dshv-speech-row">
             <span>语速</span>
             <input
@@ -1187,6 +1304,8 @@ const UI_CSS = `
   font: inherit; font-size: 12px; line-height: 26px; color: var(--dsw-alias-label-tertiary, #8b949e); white-space: nowrap;
 }
 .dshv-opt:hover { color: var(--dsw-alias-label-primary, #24292f) }
+.dshv-opt:disabled { opacity: .52; cursor: default }
+.dshv-opt:disabled:hover { color: var(--dsw-alias-label-tertiary, #8b949e) }
 .dshv-opt[data-active='true'] {
   color: var(--dsw-alias-label-primary, #24292f);
   background: var(--dsw-alias-bg-layer-1, #fff);

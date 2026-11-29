@@ -16,6 +16,12 @@ export interface HostSpeechSettings {
   volume: number
   autoRead: boolean
   mode: 'brief' | 'read'
+  /**
+   * Optional custom-TTS voice override. Undefined means the profile's
+   * `tts.voice` stays authoritative; an empty string means the user
+   * explicitly cleared it and the Edge fallback voice should be used.
+   */
+  ttsVoice?: string
 }
 
 interface SettingsFile extends HostSpeechSettings {
@@ -41,12 +47,16 @@ export function parseHostSpeechSettings(raw: string): HostSpeechSettings | null 
   if (typeof value.volume !== 'number' || !Number.isFinite(value.volume)) return null
   if (typeof value.autoRead !== 'boolean') return null
   if (value.mode !== 'brief' && value.mode !== 'read') return null
+  const ttsVoice = typeof value.ttsVoice === 'string'
+    ? value.ttsVoice.trim().slice(0, 120)
+    : undefined
   return {
     voice: value.voice,
     rate: value.rate,
     volume: value.volume,
     autoRead: value.autoRead,
     mode: value.mode,
+    ...(ttsVoice === undefined ? {} : { ttsVoice }),
   }
 }
 

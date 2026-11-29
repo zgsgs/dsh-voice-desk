@@ -59,6 +59,7 @@
 | 49 | `src/index.ts` / `src/client.tsx` | 音色由 host 统一持有：客户端切换时 POST `{voice}` 但不写 localStorage，重连读 host；`.39.2` 恢复 8 个音色并标注中英统一/仅中文/仅英文，默认晓晓 | 两端 localStorage 各自回推，host last-writer-wins，桌面/手机听感不一致 |
 | 50 | `src/index.ts` / `src/client.tsx` / `src/voice-settings-store.ts` | host 新增 `VoiceSettingsStore`：音色、语速、音量、自动朗读、内容来源统一写入 `<profile>/data/dsh-voice/settings.json`，原子替换；客户端完全移除 speech localStorage 与重连回推；启动优先读持久化值 | 音色只存在运行内存，DSH 重启回晓晓；其余设置仍两端各自存、连接时互相覆盖 |
 | 51 | `src/index.ts` / `src/client.tsx` | 音色白名单收窄到 4 个中英统一音色（晓晓/晓伊/云希/云健）；移除云扬/Aria/Jenny/Guy 与“仅中文/仅英文”标签；旧 settings.json 回退晓晓并重写 | 仅中文/仅英文音色遇到另一种语言会读不出；运行时兜底会偷偷换音色、切句，体验更差 |
+| 52 | `src/index.ts` / `src/client.tsx` / `src/tts-queue.ts` / `src/voice-settings-store.ts` | 自定义 TTS provider 时设置页显示“服务音色”输入框并持久化 `ttsVoice`；当前 provider/model 可见；Edge 回退音色与自定义 voice 分开，回退不再收到 `alloy` 之类非法 Edge voice | 自定义服务实际音色与设置页脱节；回退链路会在主服务失败时二次失败 |
 | 18 | `src/client.tsx` | 麦克风/喇叭/通话按钮统一为 28px 图标按钮，走 `--dsw-alias-*` 令牌；麦克风旁加通话模式开关（本地记忆） | 自绘深色按钮与官方动作栏并列时违和，亮色主题更明显 |
 
 ## 配置

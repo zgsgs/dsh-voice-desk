@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [0.8.2-desk.39.5] — 2026-11-29
+
+### Fixed
+
+- **自定义 TTS 音色与设置页联动**：`tts.provider=openai-compatible` 时，设置页不再显示 4 个 Edge 音色，而是提供“服务音色”输入框；应用后立即更新队列并落盘 `settings.json`，重启后仍读回。设置页同时显示当前 provider/model，留空时明确提示会沿用晓晓、可能被服务端拒绝。
+- **Edge 回退音色不再收到自定义 voice**：队列把 Edge 槽与自定义 provider voice 分开。自定义服务失败回退 Edge 时，Edge 收到的是 Edge 音色（默认晓晓），不再因收到 `alloy` 之类非 Edge voice 而二次失败。
+- **切换服务音色清空音频缓存**：缓存键纳入 provider voice，`alloy → echo` 不会播放上一音色合成的音频。
+
+### Tests
+
+- 新增 `test/tts-fallback-voice.test.mjs`：主自定义服务失败后 Edge 回退使用 Edge 音色；运行时切换 provider voice 后，下句使用新 voice。
+- `host.integration.test.mjs`：`POST /settings {ttsVoice:'alloy'}` 返回并持久化新 voice；host 重启且 profile `tts.voice` 为空时仍读回 alloy；主链路 fake TTS 收到的 voice 为 alloy。
+- `voice-settings-store.test.mjs`：`ttsVoice` 可选字段、非空/空字符串 round-trip。
+- `client.test.tsx`：自定义 provider 显示服务音色与 Edge 回退音色，不显示 Edge 主音色下拉；应用后 POST `{ttsVoice:'echo'}`。
+- `npm run build`、`npm test`、`node verify-client.mjs` 全绿；720px 浅/深色与 390px 单列设置页布局截图核对无重叠/遮挡。
+
 ## [0.8.2-desk.39.4] — 2026-11-29
 
 ### Fixed
