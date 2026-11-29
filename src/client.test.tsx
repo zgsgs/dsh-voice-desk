@@ -956,14 +956,11 @@ describe('VoiceSettings', () => {
     })
   })
 
-  it('switches between voice brief and full reading, default brief', () => {
+  it('只朗读原文，不再暴露内容来源切换', () => {
     render(<VoiceSettings />)
-    expect(speechSettings().mode).toBe('brief')
-    fireEvent.click(screen.getByText('朗读原文'))
-    expect(speechSettings().mode).toBe('read')
-    expect(localStorage.getItem('dsh-voice:speech')).toBeNull()
-    fireEvent.click(screen.getByText('语音简报'))
-    expect(speechSettings().mode).toBe('brief')
+    expect(screen.queryByText('语音简报')).toBeNull()
+    expect(screen.queryByText('朗读原文')).toBeNull()
+    expect(screen.queryByText('内容来源')).toBeNull()
     expect(localStorage.getItem('dsh-voice:speech')).toBeNull()
   })
 

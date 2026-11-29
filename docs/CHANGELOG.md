@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [0.10.0-desk.1] — 2026-11-30
+
+### Changed
+- 按“信息聚焦 + 语音回复”二插件设计收口：语音回复只朗读最终回复，不再等待 `dsh-brief` 产出的 VoiceBrief sidecar，也不再提供「内容来源：语音简报 / 朗读原文」切换。
+- 删除 `speech.mode`、`brief.dir`、`brief.timeoutMs`、`brief.onMissing` 与 `/speak` 的 `source` 返回；旧 `settings.json` 里的 `mode` 字段忽略，音色/语速/音量/自动朗读继续保留。
+- `tapStream` 回到单一路径：流式清洗、断句、入队；`finish` 后补尾，`aborted` 不补。
+
+### Removed
+- 移除 `@zgsgs/dsh-voice-contract`、`@zgsgs/dsh-brief` 的构建/测试依赖，以及 `external-brief`、`e2e-brief` 两组测试。
+- 从 profile 设计中移除 `@zgsgs/dsh-brief` bundle；独立「语音简报」插件停用。
+
 ## [0.9.0-desk.1] — 2026-11-29
 
 ### Changed

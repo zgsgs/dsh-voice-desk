@@ -18,11 +18,11 @@ queue.subscribe((frame) => frames.push(frame))
 
 // DSH may dispatch the same turn's request twice (checkpoint retry / mirror
 // stream). The whole-reply key makes the second copy a no-op.
-queue.enqueue('duplicate-session', '同一段语音。', 'brief:same-hash')
-queue.enqueue('duplicate-session', '同一段语音。', 'brief:same-hash')
+queue.enqueue('duplicate-session', '同一段语音。', 'same-hash')
+queue.enqueue('duplicate-session', '同一段语音。', 'same-hash')
 // A genuinely new turn with the same text after the window is not suppressed
 // by the same key alone; a different hash always plays.
-queue.enqueue('duplicate-session', '另一段语音。', 'brief:other-hash')
+queue.enqueue('duplicate-session', '另一段语音。', 'other-hash')
 
 const deadline = Date.now() + 3000
 while (frames.length < 2 && Date.now() < deadline) {

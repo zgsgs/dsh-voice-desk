@@ -28,14 +28,12 @@ const { createOfflineRecognizer } = sherpa_onnx as unknown as {
   createOfflineRecognizer(config: Record<string, unknown>): SherpaRecognizer
 }
 
-import { readBriefWhenReady, sourceHash } from '@zgsgs/dsh-voice-contract'
 import { SentenceSegmenter, splitSentences } from './segmenter.ts'
 import { TtsQueue, type VoiceFrame } from './tts-queue.ts'
 import { EdgeTtsProvider, OpenAiTtsProvider, type TtsProvider } from './tts-provider.ts'
 import { VoiceSettingsStore, type HostSpeechSettings } from './voice-settings-store.ts'
 import { visualCaption } from './message-text.ts'
 import {
-  cleanForSpeech,
   speechForReply,
   SpeechStreamShaper,
   type SpeechOptions,
@@ -110,10 +108,6 @@ export interface AsrRuntimeConfig {
   hotkey: string
 }
 
-function expandHomePath(value: string): string {
-  return value.replace(/^~(?=$|\/)/u, os.homedir())
-}
-
 const RATE_MIN = 0.7
 const RATE_MAX = 1.3
 const VOLUME_MIN = 30
@@ -163,15 +157,6 @@ export function resolveVoiceSettingsPath(ctx: Context): string {
   return join(baseDir, 'data', 'dsh-voice', 'settings.json')
 }
 
-/** Content selection is owned by dsh-brief; this plugin only consumes it. */
-export interface BriefRuntimeConfig {
-  /** Sidecar root; must match dsh-brief's briefDir. */
-  dir: string
-  timeoutMs: number
-  /** Missing sidecar: read the cleaned reply, or stay silent. */
-  onMissing: 'read' | 'skip'
-}
-
 export interface TtsRuntimeConfig {
   /** edge is the free default; openai-compatible covers paid and local servers. */
   provider: 'edge' | 'openai-compatible'
@@ -184,12 +169,6 @@ export interface TtsRuntimeConfig {
   /** Fall back to free Edge when the primary paid/local service fails. */
   fallback: 'none' | 'edge'
   timeoutMs: number
-}
-
-/** Voice-local speech settings: reply mode belongs to the consumer, not the shared engine. */
-export interface VoiceSpeechOptions extends SpeechOptions {
-  /** brief: speak the authored dsh-brief summary; read: read the cleaned reply. */
-  mode: 'brief' | 'read'
 }
 
 export interface Config {
@@ -206,8 +185,7 @@ export interface Config {
   cacheDir: string
   asr: AsrRuntimeConfig
   reply: { mode: 'auto' | 'manual' }
-  speech: Required<VoiceSpeechOptions>
-  brief: BriefRuntimeConfig
+  speech: Required<SpeechOptions>
   tts: TtsRuntimeConfig
 }
 
@@ -251,17 +229,6 @@ export const Config: z<Config> = z.object({
     .object({
       clean: z.boolean().default(true),
       english: z.union([z.const('read'), z.const('skip')]).default('read'),
-      // brief: speak the short summary authored by dsh-brief; read: read the
-      // cleaned reply. Content selection never happens in this plugin.
-      mode: z.union([z.const('brief'), z.const('read')]).default('brief'),
-    })
-    .default({}),
-  brief: z
-    .object({
-      // dsh-brief owns content selection and writes the sidecar.
-      dir: z.string().default(join(os.homedir(), '.dsh', 'voice-briefs')),
-      timeoutMs: z.number().min(0).max(2000).default(400),
-      onMissing: z.union([z.const('read'), z.const('skip')]).default('read'),
     })
     .default({}),
   tts: z
@@ -309,10 +276,9 @@ export function apply(ctx: Context, config: Config): void {
   config.reply = config.reply ?? { mode: 'auto' }
   // Test stubs and older configs may omit `speech`; fall back to the schema
   // defaults instead of crashing the tap.
-  const speech: Required<VoiceSpeechOptions> = config.speech ?? {
+  const speech: Required<SpeechOptions> = config.speech ?? {
     clean: true,
     english: 'read',
-    mode: 'read',
   }
   // Mixed Chinese/English is always read by the one voice.
   speech.english = 'read'
@@ -340,7 +306,6 @@ export function apply(ctx: Context, config: Config): void {
   config.volume = initialVolume
   if (savedSettings) {
     config.reply = { mode: savedSettings.autoRead ? 'auto' : 'manual' }
-    speech.mode = savedSettings.mode
     if (initialRate !== savedSettings.rate || initialVolume !== savedSettings.volume) {
       settingsNeedsRewrite = true
     }
@@ -352,7 +317,6 @@ export function apply(ctx: Context, config: Config): void {
         rate: config.rate,
         volume: config.volume,
         autoRead: config.reply.mode === 'auto',
-        mode: speech.mode ?? 'brief',
         ...(savedSettings.ttsVoice === undefined ? {} : { ttsVoice: savedSettings.ttsVoice }),
       })
     } catch (error) {
@@ -361,16 +325,6 @@ export function apply(ctx: Context, config: Config): void {
       // eslint-disable-next-line no-console
       console.warn(`[dsh-voice] could not repair speech settings at ${settingsStore.file}: ${String(error)}`)
     }
-  }
-  const brief: BriefRuntimeConfig = config.brief ?? {
-    dir: join(os.homedir(), '.dsh', 'voice-briefs'),
-    timeoutMs: 400,
-    onMissing: 'read',
-  }
-  config.brief = {
-    dir: brief.dir?.trim() ? expandHomePath(brief.dir.trim()) : join(os.homedir(), '.dsh', 'voice-briefs'),
-    timeoutMs: Number.isFinite(brief.timeoutMs) ? Math.min(2000, Math.max(0, brief.timeoutMs)) : 400,
-    onMissing: brief.onMissing === 'skip' ? 'skip' : 'read',
   }
   const tts: TtsRuntimeConfig = config.tts ?? {
     provider: 'edge',
@@ -460,7 +414,7 @@ export function apply(ctx: Context, config: Config): void {
     // Manual reply mode: the host stays silent; the client replays a chosen
     // message through /speak instead.
     if ((config.reply?.mode ?? 'auto') === 'manual') return next()
-    return tapStream(sessionId, next(), queue, speech, config.brief)
+    return tapStream(sessionId, next(), queue, speech)
   })
 
   // --- HTTP surface: SSE stream, cancel, and the wiring ping. ---
@@ -527,13 +481,7 @@ export function apply(ctx: Context, config: Config): void {
           }
           try {
             const source = (raw || text).slice(0, 20_000)
-            const speechText = await resolveBriefSpeech({
-              sessionId,
-              rawSource: raw || text,
-              captionSource: source,
-              speech,
-              brief: config.brief,
-            })
+            const speechText = speechForReply(source, speech).trim()
             if (speechText) {
               const { sentences, tail } = splitSentences(speechText)
               for (const piece of [...sentences, tail]) {
@@ -543,7 +491,7 @@ export function apply(ctx: Context, config: Config): void {
             }
             res.statusCode = 200
             res.setHeader('content-type', 'application/json')
-            res.end(JSON.stringify({ ok: true, source: speech.mode === 'brief' ? 'brief' : 'read' }))
+            res.end(JSON.stringify({ ok: true }))
           } catch (error) {
             res.statusCode = 500
             res.setHeader('content-type', 'application/json')
@@ -614,9 +562,6 @@ export function apply(ctx: Context, config: Config): void {
             if (typeof patch.autoRead === 'boolean') {
               config.reply = { mode: patch.autoRead ? 'auto' : 'manual' }
             }
-            if (patch.mode === 'brief' || patch.mode === 'read') {
-              speech.mode = patch.mode
-            }
             config.rate = rate
             config.volume = volume
             if (voice !== queueVoice) {
@@ -632,7 +577,6 @@ export function apply(ctx: Context, config: Config): void {
               rate,
               volume,
               autoRead: config.reply.mode === 'auto',
-              mode: speech.mode ?? 'brief',
               ...(savedTtsVoice === undefined ? {} : { ttsVoice: savedTtsVoice }),
             }
             let persistedOk = true
@@ -659,7 +603,6 @@ export function apply(ctx: Context, config: Config): void {
                 volume,
                 autoRead: config.reply.mode === 'auto',
                 english: speech.english,
-                mode: speech.mode ?? 'brief',
               },
             }))
           } catch {
@@ -680,7 +623,6 @@ export function apply(ctx: Context, config: Config): void {
       asr: config.asr,
       reply: config.reply ?? { mode: 'auto' },
       speech: { ...speech },
-      brief: { ...config.brief },
       tts: { ...config.tts },
       voice: config.voice,
       voiceEn: config.voiceEn,
@@ -1064,65 +1006,14 @@ function requestTapKey(options: GenerateOptions): string | undefined {
   return `${messages.length}:${id}:${typeof last?.role === 'string' ? last.role : ''}`
 }
 
-/**
- * Turn one completed reply into the text to speak, without ever re-summarizing
- * an external VoiceBrief. In brief mode the content decision belongs to
- * dsh-brief; this function only transports and normalizes it.
- */
-export async function resolveBriefSpeech({
-  sessionId,
-  rawSource,
-  captionSource,
-  speech,
-  brief,
-}: {
-  sessionId: string
-  rawSource: string
-  captionSource: string
-  speech: Required<VoiceSpeechOptions>
-  brief?: BriefRuntimeConfig
-}): Promise<string> {
-  if ((speech.mode ?? 'read') !== 'brief') {
-    return speechForReply(captionSource, speech).trim()
-  }
-  const runtime = brief ?? {
-    dir: join(os.homedir(), '.dsh', 'voice-briefs'),
-    timeoutMs: 0,
-    onMissing: 'read' as const,
-  }
-  const found = await readBriefWhenReady({
-    sessionId,
-    sourceHash: sourceHash(rawSource),
-    root: runtime.dir,
-    timeoutMs: runtime.timeoutMs,
-    intervalMs: 20,
-  })
-  if (found?.say) {
-    const say = speech.clean === false ? found.say : cleanForSpeech(found.say)
-    return say.trim()
-  }
-  // A missing brief must not silently swallow the turn. Reading the cleaned
-  // reply is the honest fallback; `skip` is available for callers that prefer
-  // silence over a long read.
-  if (runtime.onMissing === 'skip') return ''
-  return speechForReply(captionSource, speech).trim()
-}
-
 export async function* tapStream(
   sessionId: string,
   inner: AsyncIterable<StreamChunk>,
   queue: TtsQueue,
-  speech: VoiceSpeechOptions,
-  brief?: BriefRuntimeConfig,
+  speech: SpeechOptions,
 ): AsyncIterable<StreamChunk> {
-  // Two reply modes share one tap:
-  // - brief: hold the full reply, then speak one short human summary;
-  // - read: stream the cleaned reply sentence by sentence.
-  const briefMode = (speech.mode ?? 'read') === 'brief'
   const segmenter = new SentenceSegmenter()
   const shaper = new SpeechStreamShaper()
-  let briefSource = ''
-  let rawSource = ''
   let completed = false
   let finishReason: unknown = null
   // Deltas still go through the speech cleaner: reading raw text aloud would
@@ -1140,22 +1031,12 @@ export async function* tapStream(
   try {
     for await (const chunk of inner) {
       if (chunk.type === 'text-delta' && chunk.text) {
-        if (briefMode) {
-          briefSource += chunk.text
-          rawSource += chunk.text
-        } else {
-          for (const s of segmenter.feed(shaper.feed(chunk.text))) speakPiece(s)
-        }
+        for (const s of segmenter.feed(shaper.feed(chunk.text))) speakPiece(s)
       }
       if (chunk.type === 'block-end') {
         const blockType = (chunk.block as { type?: string; kind?: string }).type
           ?? (chunk.block as { kind?: string }).kind
-        if (briefMode) {
-          // Keep the authored caption in the brief source; the screen still
-          // renders the visual block itself.
-          const caption = visualCaption(chunk.block)
-          if (caption) briefSource += `\n${caption}\n`
-        } else if (blockType === 'text') {
+        if (blockType === 'text') {
           flushText()
         } else {
           // A visual block is never read itself; its authored caption is the
@@ -1184,19 +1065,6 @@ export async function* tapStream(
       finishReason !== null &&
       typeof finishReason === 'object' &&
       (finishReason as { kind?: unknown }).kind === 'aborted'
-    if (completed && !aborted) {
-      if (briefMode) {
-        const briefText = await resolveBriefSpeech({
-          sessionId,
-          rawSource,
-          captionSource: briefSource,
-          speech: { clean: true, english: 'read', mode: 'brief', ...speech },
-          brief,
-        })
-        if (briefText) queue.enqueue(sessionId, briefText, `brief:${sourceHash(rawSource)}`)
-      } else {
-        flushText()
-      }
-    }
+    if (completed && !aborted) flushText()
   }
 }

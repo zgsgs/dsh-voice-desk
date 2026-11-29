@@ -2,7 +2,7 @@
 
 [English](./README.md) | 简体中文
 
-> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮（默认黄色 60%，可在设置里改颜色/透明度）与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要展示与摘要朗读不在本插件内；`brief` 模式的内容由 `@zgsgs/dsh-brief` 生产，`dsh-voice` 只读 `say`。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
+> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮（默认黄色 60%，可在设置里改颜色/透明度）与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要/简报不在此插件内；回复排版由 `@zgsgs/dsh-glance` 负责，本插件只朗读最终回复。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
 
 DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 → 模型流式回答 → 语音朗读，并且支持**开口即打断**（barge-in）。
 
@@ -53,9 +53,9 @@ npm pack
 npm install --prefix <profile> ./zgsgs-dsh-voice-<version>.tgz
 ```
 
-`dsh-voice` 的运行时依赖只有 `msedge-tts` 与 `sherpa-onnx`；`@zgsgs/dsh-speech`、`dsh-voice-contract` 与 `dsh-brief` 只用于构建和测试（`devDependencies`），通用口播引擎已内联进 `lib/index.js`，安装时不会解析相邻仓库的 `file:../` 路径。
+`dsh-voice` 的运行时依赖只有 `msedge-tts` 与 `sherpa-onnx`；`@zgsgs/dsh-speech` 只用于构建和测试（`devDependencies`），通用口播引擎已内联进 `lib/index.js`，安装时不会解析相邻仓库的 `file:../` 路径。
 
-然后在 profile 的 `dsh.profile.bundles` 中加入 `@zgsgs/dsh-voice` 与 `@zgsgs/dsh-brief`，再启动：
+然后在 profile 的 `dsh.profile.bundles` 中加入 `@zgsgs/dsh-voice`，再启动：
 
 ```sh
 dsh --profile web
@@ -138,11 +138,6 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
     speech:
       clean: true                          # 朗读前清洗 Markdown；表格/图片/图表默认跳过，只读说明
       english: read                        # 固定全部朗读；英文不再跳过，保证两端一致
-      mode: brief                          # brief=读 dsh-brief 产出的 VoiceBrief；read=朗读清洗后的全文
-    brief:
-      dir: ~/.dsh/voice-briefs             # 必须和 dsh-brief 的 briefDir 一致；内容选择只归 dsh-brief
-      timeoutMs: 400                       # 等生产端写 sidecar 的上限；超时走 onMissing
-      onMissing: read                      # read=读全文兜底；skip=保持静默
 
     # TTS 后端：默认在线免费 Edge；也可接任意 OpenAI 兼容 /v1/audio/speech
     # （OpenAI 付费、Qwen3-TTS、CosyVoice 本地服务等）。
@@ -164,7 +159,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
       mode: toggle                         # toggle | hold
 ```
 
-快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。同一页可换音色（只保留 4 个中英统一音色：晓晓/晓伊/云希/云健，默认晓晓；不再提供仅中文/仅英文音色）、调语速、音量、自动朗读与内容来源；**音色、语速、音量、自动朗读、内容来源全部由 host 统一保存到 `<profile>/data/dsh-voice/settings.json`，不写浏览器缓存**，所以桌面/手机读同一份，DSH 重启也不会回到默认。旧版 `dsh-voice:speech` 缓存不再读取或回推；旧 settings.json 里已移除的音色会回退晓晓并重写。付费或本地 TTS 仍在 profile 的 `tts` 配置里接入；当 `provider` 为 `openai-compatible` 时，设置页会把“音色”换成“服务音色”输入框并显示当前 provider/model，输入后立即作用并把 `ttsVoice` 写进同一份 settings.json；`fallback: edge` 时另有“回退音色”，只影响 Edge 回退，不会把 `alloy` 之类的自定义 voice 发给 Edge。高亮默认黄色 60%，可改颜色与透明度。朗读时手动滚动正文，自动跟随会暂停 4 秒，避免抢滚动条；连接建立后会预热中文语音通道，重复句与重播走本地缓存，不再重复合成。
+快捷键不再走配置文件：默认 `Space` 按住说话、`Ctrl` 开/停听写，都在「插件 → 语音回复」设置页里改，立即生效。同一页可换音色（只保留 4 个中英统一音色：晓晓/晓伊/云希/云健，默认晓晓；不再提供仅中文/仅英文音色）、调语速、音量与自动朗读；**音色、语速、音量、自动朗读全部由 host 统一保存到 `<profile>/data/dsh-voice/settings.json`，不写浏览器缓存**，所以桌面/手机读同一份，DSH 重启也不会回到默认。旧版 `dsh-voice:speech` 缓存与 `settings.json` 的 `mode` 字段不再读取；旧 settings.json 里已移除的音色会回退晓晓并重写。付费或本地 TTS 仍在 profile 的 `tts` 配置里接入；当 `provider` 为 `openai-compatible` 时，设置页会把“音色”换成“服务音色”输入框并显示当前 provider/model，输入后立即作用并把 `ttsVoice` 写进同一份 settings.json；`fallback: edge` 时另有“回退音色”，只影响 Edge 回退，不会把 `alloy` 之类的自定义 voice 发给 Edge。高亮默认黄色 60%，可改颜色与透明度。朗读时手动滚动正文，自动跟随会暂停 4 秒，避免抢滚动条；连接建立后会预热中文语音通道，重复句与重播走本地缓存，不再重复合成。
 
 ## 表格、图片、图表怎么读
 
@@ -185,7 +180,7 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
 | --- | --- |
 | `GET /dsh-voice-api/stream` | SSE；`event: audio`，帧格式 `{sessionId, seq, text, audio(base64 MP3)}` |
 | `POST /dsh-voice-api/asr` | 请求体为原始 little-endian f32 PCM；返回 `{text}`。带 `x-dsh-session` 时为增量预览 |
-| `POST /dsh-voice-api/speak` | `{sessionId, text}`，按需朗读一条回复（manual 模式与每条消息的播放图标走这里） |
+| `POST /dsh-voice-api/speak` | `{sessionId, text, raw?}`，按需朗读一条回复；有 `raw` 时按 Markdown 清洗后朗读（manual 模式与每条消息的播放图标走这里） |
 | `POST /dsh-voice-api/cancel` | `{sessionId}`，清空该会话排队中与合成中的语音（epoch +1） |
 | `GET /dsh-voice-api/config` | 返回前端所需的运行时配置 `{asr, reply, basePath}`；该路径固定，自定义 `basePath` 时客户端仍能靠它发现真实前缀 |
 | `GET /dsh-voice-api/hf/*` | HuggingFace 模型缓存代理（落盘到 `cacheDir`，支持 Range / 续传） |

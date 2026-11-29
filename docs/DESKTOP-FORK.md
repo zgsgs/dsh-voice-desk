@@ -86,8 +86,6 @@
     speech:
       clean: true
       english: read
-      # brief: 只讲结论/排名/下一步；read: 朗读清洗后的原文
-      mode: brief
     # 可选：接付费/本地 OpenAI 兼容 TTS；留空则仍用免费 Edge
     tts:
       provider: edge             # edge | openai-compatible
@@ -112,6 +110,12 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 ```sh
 node scripts/link-builtin-model.mjs
 ```
+
+## 0.10.0-desk.1
+
+- 二插件收口：`dsh-glance` 只排版，`dsh-voice` 只朗读最终回复；独立的 `dsh-brief` 不再进入 profile bundles。
+- 删除 `speech.mode`、`brief.dir/timeoutMs/onMissing`、VoiceBrief sidecar 读取与「内容来源」设置。
+- 删除 `@zgsgs/dsh-voice-contract` / `@zgsgs/dsh-brief` 依赖与 brief e2e 测试；旧 `settings.json` 的 `mode` 字段忽略，其余设置保留。
 
 ## 0.8.2-desk.37
 

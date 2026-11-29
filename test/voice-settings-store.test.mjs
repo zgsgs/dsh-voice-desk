@@ -19,7 +19,6 @@ const settings = {
   rate: 1.2,
   volume: 80,
   autoRead: false,
-  mode: 'read',
 }
 store.save(settings)
 assert.deepEqual(store.load(), settings)
@@ -27,6 +26,10 @@ const raw = JSON.parse(readFileSync(file, 'utf8'))
 assert.equal(raw.version, 1)
 assert.equal(raw.voice, settings.voice)
 assert.equal(raw.updatedAt.length > 10, true)
+
+// A legacy content-mode field is ignored without dropping the rest.
+writeFileSync(file, JSON.stringify({ version: 1, ...settings, mode: 'brief' }))
+assert.deepEqual(store.load(), settings)
 
 // A custom-provider voice is optional and must round-trip, including an
 // explicit empty value that clears the profile override.

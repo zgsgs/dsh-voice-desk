@@ -59,7 +59,7 @@ interface HostConfig {
   }
   /** auto: every reply is spoken; manual: only the per-message play icon. */
   reply?: { mode: 'auto' | 'manual' }
-  speech?: { english?: 'read' | 'skip'; mode?: 'brief' | 'read' }
+  speech?: { english?: 'read' | 'skip' }
   voice?: string
   voiceEn?: string
   voiceMode?: 'single' | 'auto'
@@ -79,8 +79,8 @@ interface HostConfig {
 let cachedConfig: HostConfig | null = null
 
 /* --- runtime speech settings ------------------------------------------------
- * Voice, rate, volume, auto-read, English policy and content mode are host
- * settings. Every client reads them from `/config` and writes changes through
+ * Voice, rate, volume, auto-read and English policy are host settings. Every
+ * client reads them from `/config` and writes changes through
  * `/settings`; no browser keeps a copy, so two devices cannot overwrite each
  * other's values on connect or after a restart.
  */
@@ -105,8 +105,6 @@ export interface SpeechSettings {
   rate: number
   volume: number
   autoRead: boolean
-  /** brief: short human summary; read: cleaned full reply. */
-  mode: 'brief' | 'read'
 }
 /** Provider-owned backend plus the custom voice the user can edit. */
 export interface HostTtsInfo {
@@ -148,7 +146,6 @@ export const DEFAULT_SPEECH: SpeechSettings = {
   rate: 1,
   volume: 100,
   autoRead: true,
-  mode: 'brief',
 }
 let speechOverride: SpeechSettings | null = null
 const speechListeners = new Set<() => void>()
@@ -166,7 +163,6 @@ function clampSpeech(
       ? Math.min(100, Math.max(30, Math.round(patch.volume)))
       : base.volume,
     autoRead: typeof patch.autoRead === 'boolean' ? patch.autoRead : base.autoRead,
-    mode: patch.mode === 'read' || patch.mode === 'brief' ? patch.mode : base.mode,
   }
 }
 
@@ -214,7 +210,6 @@ export function speechFromHost(c: HostConfig): SpeechSettings {
     rate: c.rate,
     volume: c.volume,
     autoRead: c.reply?.mode !== 'manual',
-    mode: c.speech?.mode,
   })
 }
 
@@ -901,7 +896,7 @@ export function VoiceSettings(): React.ReactElement {
   return (
     <section className="dshv-settings" aria-label="语音回复">
       <p className="dshv-settings-desc">
-        语音回复负责听写与朗读完整原文；摘要展示、摘要生成和摘要朗读由独立插件负责。修改立即生效。
+        语音回复负责听写与朗读最终回复；信息聚焦只负责排版。修改立即生效。
       </p>
       <div className="dshv-settings-card">
       <div className="dshv-setting dshv-setting-keys">
@@ -1078,15 +1073,6 @@ export function VoiceSettings(): React.ReactElement {
             />
             <span className="dshv-speech-value">{speech.volume}%</span>
           </label>
-          <div className="dshv-speech-row dshv-speech-toggles">
-            <span>内容来源</span>
-            <div className="dshv-opts">
-              <button type="button" className="dshv-opt" data-active={speech.mode === 'brief' ? 'true' : undefined}
-                onClick={() => updateSpeech({ mode: 'brief' })}>语音简报</button>
-              <button type="button" className="dshv-opt" data-active={speech.mode === 'read' ? 'true' : undefined}
-                onClick={() => updateSpeech({ mode: 'read' })}>朗读原文</button>
-            </div>
-          </div>
           <div className="dshv-speech-row dshv-speech-toggles">
             <span>新回复</span>
             <div className="dshv-opts">

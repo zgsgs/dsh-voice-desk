@@ -256,6 +256,7 @@ console.log('  ok  routes registered')
     rate: 1,
     volume: 100,
     autoRead: true,
+    // Legacy content-mode field: must be ignored, not reject the whole file.
     mode: 'brief',
     updatedAt: '2026-11-29T00:00:00.000Z',
   }, null, 2))
