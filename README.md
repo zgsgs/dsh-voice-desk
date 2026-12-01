@@ -46,6 +46,14 @@ recorded since the last pass (correlated by session header), and the host
 decodes a bounded sliding window per session instead of re-decoding the
 whole hold. Preview cost therefore stops growing with hold length.
 
+## Install
+
+```sh
+npm install @zgsgs/dsh-voice-desk
+```
+
+Add `@zgsgs/dsh-voice-desk` to the profile's `dsh.profile.bundles`, then start the profile. For source development, run `npm ci && npm run build && npm test`.
+
 ## Demo
 
 ![dsh-voice demo](docs/demo.gif)

@@ -47,6 +47,12 @@ DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 
 
 ## 安装
 
+直接安装 npm 包：
+
+```sh
+npm install @zgsgs/dsh-voice-desk
+```
+
 从源码开发时，干净 clone 应能直接构建：
 
 ```sh
