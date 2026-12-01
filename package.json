@@ -1,7 +1,7 @@
 {
   "name": "@zgsgs/dsh-voice-desk",
   "description": "Non-official desktop fork of dsh-voice for DeepSeek Harness: full-duplex ASR -> LLM -> TTS, explicit read-aloud service for plugins",
-  "version": "0.10.0-desk.8",
+  "version": "0.10.0-desk.9",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -16,6 +16,7 @@
     "cordis.patch.yml",
     "docs/VOICE-API.md",
     "docs/AI-INTEGRATION.md",
+    "docs/USAGE.md",
     "docs/CHANGELOG.md"
   ],
   "scripts": {

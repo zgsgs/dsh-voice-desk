@@ -48,11 +48,30 @@ whole hold. Preview cost therefore stops growing with hold length.
 
 ## Install
 
+Install from npm:
+
 ```sh
 npm install @zgsgs/dsh-voice-desk
 ```
 
-Add `@zgsgs/dsh-voice-desk` to the profile's `dsh.profile.bundles`, then start the profile. For source development, run `npm ci && npm run build && npm test`.
+Add `@zgsgs/dsh-voice-desk` to the profile's `dsh.profile.bundles`, then start the profile. Or install directly from GitHub:
+
+```sh
+dsh plugin --profile web add <repo-url-or-path>
+dsh --profile web
+```
+
+For source development, a clean clone must build without extra flags:
+
+```sh
+npm ci
+npm run build
+npm test
+```
+
+Needs Node ≥ 22.19 or ≥ 24 (`node:zlib` zstd APIs). Works with dsh 0.1.0-rc.6 and 0.2.x — the `@deepseek-ai/dsh-web` peer range covers both. The Markdown-to-speech engine is bundled in `src/speech-engine.ts`; there is no adjacent-repository dependency.
+
+Full usage guide: [docs/USAGE.md](./docs/USAGE.md).
 
 ## Demo
 
@@ -170,28 +189,6 @@ This desktop fork follows the `dsh-course-desk` workflow:
 - [docs/AI-INTEGRATION.md](./docs/AI-INTEGRATION.md) — one-page integration guide for other plugins
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — development and PR checklist
 - [SECURITY.md](./SECURITY.md) — trust boundary and private reporting
-
-## Install
-
-From GitHub, install the plugin into a profile:
-
-```sh
-dsh plugin --profile web add <repo-url-or-path>
-dsh --profile web
-```
-
-For source development, a clean clone must build without extra flags:
-
-```sh
-npm ci
-npm run build
-npm test
-```
-
-Note: needs Node ≥ 22.19 or ≥ 24 (`node:zlib` zstd APIs). Works with dsh
-0.1.0-rc.6 and 0.2.x — the `@deepseek-ai/dsh-web` peer range covers both.
-The Markdown-to-speech engine is bundled in `src/speech-engine.ts`; there is no
-adjacent-repository dependency.
 
 ## Tests
 

@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [0.10.0-desk.9] — 2026-12-01
+
+### Added
+- `docs/USAGE.md`：完整使用指南，覆盖 npm/tarball/源码安装、profile 接入、首次配置、四种听写手势、全部配置项、外部插件接入、HTTP API、升级卸载和排障。
+- 中英文 README 增加 npm 安装命令与使用指南入口。
+
+### Fixed
+- 合并英文 README 中重复的 `## Install` 段落，避免 GitHub 页面出现两个安装章节。
+- 将 `docs/USAGE.md` 加入 npm `files`，确保 npm 包内也带完整文档。
+
 ## [0.10.0-desk.8] — 2026-12-01
 
 ### Changed
