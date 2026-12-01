@@ -12,6 +12,9 @@
 - 包描述、`repository`、`homepage`、`bugs` 同步到公开仓库地址。
 - 修正设置页「AI 接入复制卡」的 raw URL 与 `docs/workflow/ADAPT-DSH.md` 中的仓库地址，避免复制后仍指向旧的 `zgsgs/dsh-voice`。
 
+### Security
+- 升级 `vitest` 4.1.12、`vite` 8.4.0、`jsdom` 30.1.3、`esbuild` 0.28.2；覆盖 `zod` 4.6.7 与 `source-map-js` 1.3.0。`npm audit` 与 `npm audit --omit=dev` 均为 0 vulnerabilities。
+
 ## [0.10.0-desk.7] — 2026-12-01
 
 ### Changed
