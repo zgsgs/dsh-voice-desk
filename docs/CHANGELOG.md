@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+## [0.10.0-desk.7] — 2026-12-01
+
+### Changed
+- **内置通用口播引擎**：把自研的 `@zgsgs/dsh-speech` 源码并入 `src/speech-engine.ts`，构建时打进 `lib/index.js`；删除 `file:../dsh-speech` devDependency，干净 clone 不再依赖相邻仓库。
+- 对齐 `@deepseek-ai/cordis` / `dsh-web` / `dsh-llm` 的 peer 版本，`npm ci` 不带 `--legacy-peer-deps` 也能完成解析。
+- 公开前清理：移除 `docs/__pycache__`，`.gitignore` 补 Python 缓存、`.env`、coverage；`docs/workflow/ADAPT-DSH.md` 去掉本机绝对路径与内部描述；`test/speech-plan.fixtures.json` 换成 20 组合成的 DSH 结构样本，不再保存真实会话内容。
+- 更新 `msedge-tts` 到 `2.1.1`，并用 `overrides` 锁定 `axios@1.21.1` / `follow-redirects@1.16.3`；`npm audit --omit=dev` 归零。
+
+### Added
+- `docs/AI-INTEGRATION.md`：给外部插件 AI 的接入规范；设置页「外部插件朗读」增加一句可复制的接入提示和复制按钮。
+- `CONTRIBUTING.md`、`SECURITY.md`；`package.json` 补 `repository / homepage / bugs / author / keywords / engines`。
+- GitHub Actions CI：Node 22/24 上跑 `npm ci`、`npm run build`、`npm test`、`node verify-client.mjs`。
+
+### Tests
+- `client.test.tsx` 覆盖一键复制接入提示；`npm test` 全绿：host 21 组、client 114 例。
+- 干净 clone 后 `npm ci && npm run build && npm test` 作为公开前门禁。
+
 ## [0.10.0-desk.6] — 2026-12-01
 
 ### Added

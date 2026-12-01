@@ -82,6 +82,7 @@ console.log('[dsh-voice] build done: lib/index.js (host) + lib/client.js (browse
 // --- test surface: standalone modules for the plain-node tests ---
 for (const [entry, outfile] of [
   ['src/segmenter.ts', 'lib/segmenter.js'],
+  ['src/speech-engine.ts', 'lib/speech-engine.js'],
   ['src/tts-queue.ts', 'lib/tts-queue.js'],
   ['src/tts-provider.ts', 'lib/tts-provider.js'],
   ['src/voice-settings-store.ts', 'lib/voice-settings-store.js'],

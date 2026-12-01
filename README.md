@@ -12,7 +12,7 @@ Full-duplex voice mode for DeepSeek Harness: streamed ASR → LLM → TTS with b
 
 ## Status
 
-**v0.10.0-desk.6 — explicit read-aloud service for the main chat and external plugins.**
+**v0.10.0-desk.7 — clean-clone release prep, bundled speech engine and one-click plugin onboarding.**
 
 Speak into the composer mic: the assistant silences itself (playback stops,
 host synthesis queue drops), the running turn is cancelled (the stop-button
@@ -118,7 +118,10 @@ barge-in: speech edge ──▶ engine.skip() + POST /cancel (epoch bump)
 
 External plugins do not get their model output read automatically. They register through
 `ctx.get('dsh-voice')` and call `autoSpeak` / `speak`; the settings tab lists every
-registered source with its own switch. See [docs/VOICE-API.md](./docs/VOICE-API.md).
+registered source with its own switch. The same settings card has a one-line prompt
+that another plugin's AI can read and follow; it points to
+[docs/AI-INTEGRATION.md](./docs/AI-INTEGRATION.md). Full API contract:
+[docs/VOICE-API.md](./docs/VOICE-API.md).
 
 Config (bundle patch row):
 
@@ -155,16 +158,31 @@ This desktop fork follows the `dsh-course-desk` workflow:
 - [docs/workflow/ADAPT-DSH.md](./docs/workflow/ADAPT-DSH.md) — DSH host adaptation (tickets / gates / release / reload)
 - [docs/lessons-learned.md](./docs/lessons-learned.md) — reusable pitfalls
 - [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md) — the 11 desktop differences
+- [docs/AI-INTEGRATION.md](./docs/AI-INTEGRATION.md) — one-page integration guide for other plugins
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — development and PR checklist
+- [SECURITY.md](./SECURITY.md) — trust boundary and private reporting
 
 ## Install
+
+From GitHub, install the plugin into a profile:
 
 ```sh
 dsh plugin --profile web add <repo-url-or-path>
 dsh --profile web
 ```
 
+For source development, a clean clone must build without extra flags:
+
+```sh
+npm ci
+npm run build
+npm test
+```
+
 Note: needs Node ≥ 22.19 or ≥ 24 (`node:zlib` zstd APIs). Works with dsh
 0.1.0-rc.6 and 0.2.x — the `@deepseek-ai/dsh-web` peer range covers both.
+The Markdown-to-speech engine is bundled in `src/speech-engine.ts`; there is no
+adjacent-repository dependency.
 
 ## Tests
 

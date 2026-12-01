@@ -898,6 +898,10 @@ interface ReplayProps extends ReplayInjected {
   messageId: string
 }
 
+/** One-line prompt for another plugin's AI assistant. */
+export const AI_INTEGRATION_PROMPT =
+  '请阅读 https://raw.githubusercontent.com/zgsgs/dsh-voice/main/docs/AI-INTEGRATION.md ，只改接入必需的代码，把当前插件接入 dsh-voice 的朗读服务，然后运行测试并告诉我改了哪些文件。'
+
 /** Settings page: this plugin's own voice-input shortcuts. */
 export function VoiceSettings(): React.ReactElement {
   const [keys, setKeysState] = useState<ShortcutSettings>(() => shortcutSettings())
@@ -913,6 +917,7 @@ export function VoiceSettings(): React.ReactElement {
   const [sources, setSources] = useState<VoiceSourceInfo[]>([])
   const [sourceError, setSourceError] = useState<string | null>(null)
   const [sourceBusy, setSourceBusy] = useState<string | null>(null)
+  const [integrationCopy, setIntegrationCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   useEffect(() => {
     const sync = (): void => setKeysState(shortcutSettings())
     sync()
@@ -1018,6 +1023,27 @@ export function VoiceSettings(): React.ReactElement {
       setSourceError('插件开关没有保存成功，请检查宿主是否在线')
     } finally {
       setSourceBusy(null)
+    }
+  }
+  const copyIntegrationPrompt = async (): Promise<void> => {
+    try {
+      if (navigator.clipboard !== undefined && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(AI_INTEGRATION_PROMPT)
+      } else {
+        const scratch = document.createElement('textarea')
+        scratch.value = AI_INTEGRATION_PROMPT
+        scratch.setAttribute('readonly', '')
+        scratch.style.position = 'fixed'
+        scratch.style.opacity = '0'
+        document.body.appendChild(scratch)
+        scratch.select()
+        const copied = typeof document.execCommand === 'function' && document.execCommand('copy')
+        document.body.removeChild(scratch)
+        if (!copied) throw new Error('copy unavailable')
+      }
+      setIntegrationCopy('copied')
+    } catch {
+      setIntegrationCopy('failed')
     }
   }
   const isCustomTts = ttsInfo?.provider === 'openai-compatible'
@@ -1285,6 +1311,36 @@ export function VoiceSettings(): React.ReactElement {
             </div>
           ))}
         </div>
+        <div className="dshv-integration">
+          <div className="dshv-integration-head">
+            <div>
+              <div className="dshv-integration-label">其他插件接入</div>
+              <div className="dshv-integration-hint">
+                复制这句给对方的 AI，它会读取仓库里的接入规范并完成注册；不需要你手改代码。
+              </div>
+            </div>
+            <button
+              type="button"
+              className="dshv-opt"
+              onClick={() => void copyIntegrationPrompt()}
+            >
+              {integrationCopy === 'copied' ? '已复制' : '复制接入提示'}
+            </button>
+          </div>
+          <textarea
+            className="dshv-integration-prompt"
+            aria-label="外部插件接入提示"
+            readOnly
+            rows={3}
+            value={AI_INTEGRATION_PROMPT}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+          {integrationCopy === 'failed' ? (
+            <div className="dshv-setting-error" role="alert">
+              复制失败，请手动选中下面的文字。
+            </div>
+          ) : null}
+        </div>
       </div>
       </div>
     </section>
@@ -1547,6 +1603,21 @@ export const UI_CSS = `
 }
 .dshv-source-switch[data-on='true'] .dshv-source-knob { transform: translateX(16px) }
 .dshv-settings-empty { padding: 10px 0 2px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, #8b949e) }
+.dshv-integration {
+  margin-top: 10px; padding-top: 12px;
+  border-top: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.18));
+}
+.dshv-integration-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px }
+.dshv-integration-label { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary, #24292f) }
+.dshv-integration-hint { margin-top: 2px; font-size: 11px; line-height: 17px; color: var(--dsw-alias-label-tertiary, #8b949e); max-width: 420px }
+.dshv-integration-prompt {
+  display: block; width: 100%; min-height: 54px; margin-top: 8px; padding: 7px 8px;
+  box-sizing: border-box; resize: vertical;
+  border: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.3));
+  border-radius: 6px; background: var(--dsw-alias-bg-layer-2, rgba(127,127,127,.08));
+  color: var(--dsw-alias-label-primary, #24292f); font: inherit; font-size: 11px; line-height: 17px;
+}
+.dshv-integration-prompt:focus { outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe); outline-offset: 1px }
 .dshv-speech-controls {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px;
   margin-top: 10px;
@@ -1576,6 +1647,7 @@ export const UI_CSS = `
   .dshv-highlight-controls { margin-top: 0 }
   .dshv-highlight-range { flex: 1 1 120px; width: auto; min-width: 100px }
   .dshv-speech-controls { grid-template-columns: 1fr }
+  .dshv-integration-head { flex-direction: column; gap: 8px }
 }
 .dshv-setting-copy { min-width: 0; flex: none }
 .dshv-highlight-controls { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap }

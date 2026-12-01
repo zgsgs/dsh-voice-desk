@@ -6,7 +6,7 @@
 
 - `dsh-glance`：视觉与内容结构（结论行、分节、表格、关键卡、图表、代码、折叠），不发声。
 - `dsh-voice`：清洗 Markdown、断句、TTS 队列、播放、逐句高亮、语音识别。
-- `@zgsgs/dsh-speech`：唯一的 Markdown → 口播引擎，供 `dsh-voice` 构建时内联。
+- `src/speech-engine.ts`：本仓库内置的 Markdown → 口播引擎；`dsh-voice` 构建时直接打包进 `lib/index.js`。
 - `dsh-brief` / `dsh-voice-contract`：仅保留历史仓库与 tag，不再进入 profile bundles。
 
 语音只读“解释”，不读图片、表格行、图表代码、流程图源码、URL、术语和说明标签；自动朗读与手动重播必须一致。

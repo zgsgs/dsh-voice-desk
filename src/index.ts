@@ -37,7 +37,7 @@ import {
   speechForReply,
   SpeechStreamShaper,
   type SpeechOptions,
-} from '@zgsgs/dsh-speech'
+} from './speech-engine.ts'
 
 /**
  * dsh-voice host half: llm/stream tap -> sentence segmentation -> TTS queue

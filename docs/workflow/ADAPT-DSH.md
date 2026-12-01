@@ -4,20 +4,17 @@
 
 ## 1. 工单系统
 
-- 仓库：`zgsgs/dsh-voice`（内部），默认分支 `main`；`origin` 为本仓库，`upstream` 为 `haoku123/dsh-voice`。
+- 仓库：`zgsgs/dsh-voice`，默认分支 `main`；`origin` 为本仓库，`upstream` 为 `haoku123/dsh-voice`。
 - 工单走 GitHub Issue，标题带模块前缀（`[desktop]` / `[tts]` / `[asr]`）。
-- 优先 github-remote MCP（`issue_write` / `add_issue_comment` / `list_issues` / `issue_read`）。
-- 兜底：连接器写操作弹窗加载失败时，用本机 osxkeychain 的 github.com 凭证调 REST：
-  - 取 token：`printf "protocol=https\nhost=github.com\n\n" | git credential fill`，password 即 Bearer token，**不打印、不落盘**。
-  - 接口：`https://api.github.com/repos/zgsgs/dsh-voice/issues[/<n>][/comments]`。
-- 台账双向映射：`docs/BUGS.md` ↔ Issue。当前批次 `#1 = BUG-001`。
+- 认证使用本机已有的 GitHub CLI / Git 凭据；凭据只留在本机，不写进仓库、日志或 Issue。
+- 台账双向映射：`docs/BUGS.md` ↔ Issue。历史批次从 `#1 = BUG-001` 开始。
 
 ## 2. 门禁命令（本仓库实测）
 
 | 门禁 | 命令 | 说明 |
 | --- | --- | --- |
 | 构建 | `npm run build` | esbuild 产出 `lib/index.js` + `lib/client.js`，产物入库 |
-| 自动化 | `npm test` | 宿主 6 组（segmenter / TTS backoff / duplicate-tap / barge-in ×2 / 集成）+ 客户端 vitest 61 例 |
+| 自动化 | `npm test` | 宿主 21 组 + 客户端 vitest 114 例 |
 | 真机语音 | 手动 | Harness 里点麦说一句：识别→提交→朗读只念一遍、开口能打断、3.5s 自动提交后麦克风停 |
 | 界面视觉 | 手动截图 | 语音浮层与麦克风按钮的布局、对齐、文字遮挡（`playing` / `connected` / `error` 三态） |
 
@@ -31,7 +28,7 @@
 
 ## 4. 本机安装与重载
 
-- profile 以 `link:` 指向本仓库：`~/.dsh/profiles/desktop/package.json` 中 `"@zgsgs/dsh-voice": "link:/Users/example/Documents/AI/GitHub/dsh-voice"`，`pnpm-lock.yaml` 同步为 `version: link:../../../Documents/AI/GitHub/dsh-voice`。
+- 本机开发时，profile 可用 `link:` 指向自己的仓库路径，例如 `"@zgsgs/dsh-voice": "link:<repo-path>"`；该路径只存在于本机 profile，不写进仓库。
 - 改完源码：`npm run build` → 插件页把 voice 关一下再开（或重启 Harness）→ 生效。
 - 首次使用复用内置 SenseVoice 模型：`node scripts/link-builtin-model.mjs`。
 

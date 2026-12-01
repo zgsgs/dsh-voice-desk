@@ -3,7 +3,7 @@
 // First playback (streaming) and replay (message-text) must agree.
 import fs from 'node:fs'
 import { tapStream } from '../lib/index.js'
-import { buildSpeechPlan, cleanForSpeech, planFromMarkdown } from '@zgsgs/dsh-speech'
+import { buildSpeechPlan, cleanForSpeech, planFromMarkdown } from '../lib/speech-engine.js'
 
 const fixtures = JSON.parse(fs.readFileSync(new URL('./speech-plan.fixtures.json', import.meta.url), 'utf8'))
 const normalise = (value) => value.replace(/\s/g, '')
@@ -98,8 +98,9 @@ for (const size of chunkSizes) {
 }
 console.log('  ok  stream speaks explanations only at chunk sizes ' + chunkSizes.join(','))
 
-// Real DSH blocks: 20 samples taken from session.v4.jsonl, mostly tables and
-// two visual fence cases. They pin the contract against actual payloads.
+// DSH-shape fixtures: 20 synthetic samples covering plain text, tables,
+// images, chart fences and mixed Markdown. They pin the contract without
+// carrying any private conversation content.
 for (const fixture of fixtures) {
   const text = cleanForSpeech(fixture.blocks.map((block) => block.text).join('\n'))
   for (const forbiddenText of fixture.mustNotInclude) {
@@ -110,7 +111,7 @@ for (const fixture of fixtures) {
   }
   if (!text.trim()) throw new Error(fixture.name + ' produced empty speech')
 }
-console.log('  ok  ' + fixtures.length + ' real DSH blocks')
+console.log('  ok  ' + fixtures.length + ' synthetic DSH fixtures')
 
 // Native visual blocks (if a host ever emits them) take the same precedence:
 // explicit summary > caption > title/alt, and never the raw payload.

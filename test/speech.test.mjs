@@ -1,5 +1,5 @@
 // Speech shaping unit test: Markdown cleanup + long-reply compression.
-import { cleanForSpeech, SpeechStreamShaper, speechForReply, tableToSpeech } from '@zgsgs/dsh-speech'
+import { cleanForSpeech, SpeechStreamShaper, speechForReply, tableToSpeech } from '../lib/speech-engine.js'
 
 let failures = 0
 function assert(cond, label, extra) {
@@ -128,7 +128,7 @@ function assert(cond, label, extra) {
 
 // 11. links without a scheme, e-mail and local paths are never spoken
 {
-  const raw = '看 github.com/zgsgs/dsh-voice/issues/3 ，或 www.example.com/a/b?x=1 ，邮件 dev@example.com ，文件 /Users/example/Documents/AI/GitHub/dsh-voice/src/speech.ts 里。'
+  const raw = '看 github.com/zgsgs/dsh-voice/issues/3 ，或 www.example.com/a/b?x=1 ，邮件 dev@example.com ，文件 /Users/example/Documents/demo/src/speech.ts 里。'
   const out = cleanForSpeech(raw)
   assert(!out.includes('github.com') && !out.includes('www.') && !out.includes('@example.com'), 'bare url/email stripped', out)
   assert(!out.includes('/Users/') && !out.includes('speech.ts'), 'local path stripped', out)

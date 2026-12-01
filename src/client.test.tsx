@@ -64,7 +64,7 @@ vi.mock('./asr.ts', () => ({
 }))
 
 const {
-  MicButton, ReplayButton, VoiceSettings, __resetVoiceConfigCache,
+  MicButton, ReplayButton, VoiceSettings, AI_INTEGRATION_PROMPT, __resetVoiceConfigCache,
   setShortcut, shortcutSettings, __resetShortcutCache,
   speechSettings, __resetSpeechCache,
 } = await import('./client.tsx')
@@ -1033,5 +1033,17 @@ describe('VoiceSettings', () => {
       }))
     })
     await waitFor(() => expect(screen.getByRole('switch', { name: '开启课程台朗读' }).getAttribute('aria-checked')).toBe('false'))
+  })
+
+  it('shows and copies the one-line AI integration prompt', async () => {
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    render(<VoiceSettings />)
+    const prompt = screen.getByLabelText('外部插件接入提示') as HTMLTextAreaElement
+    expect(prompt.value).toBe(AI_INTEGRATION_PROMPT)
+    expect(prompt.value).toContain('docs/AI-INTEGRATION.md')
+    fireEvent.click(screen.getByRole('button', { name: '复制接入提示' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(AI_INTEGRATION_PROMPT))
+    await waitFor(() => expect(screen.getByRole('button', { name: '已复制' })).toBeTruthy())
   })
 })

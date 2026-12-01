@@ -34,6 +34,9 @@ DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 
 - [docs/workflow/ADAPT-DSH.md](./docs/workflow/ADAPT-DSH.md)：本仓库在 DSH 宿主的落地口径（工单/门禁/发版/重载）
 - [docs/lessons-learned.md](./docs/lessons-learned.md)：可迁移的避坑清单
 - [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)：与上游的 11 条差异
+- [docs/AI-INTEGRATION.md](./docs/AI-INTEGRATION.md)：给其他插件 AI 的接入规范
+- [CONTRIBUTING.md](./CONTRIBUTING.md)：开发与 PR 检查清单
+- [SECURITY.md](./SECURITY.md)：信任边界与私下报告方式
 
 ## 环境要求
 
@@ -44,16 +47,22 @@ DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 
 
 ## 安装
 
-先构建并打包，再把 tarball 装进目标 profile：
+从源码开发时，干净 clone 应能直接构建：
 
 ```sh
 npm ci
 npm run build
+npm test
+```
+
+打包安装到目标 profile：
+
+```sh
 npm pack
 npm install --prefix <profile> ./zgsgs-dsh-voice-<version>.tgz
 ```
 
-`dsh-voice` 的运行时依赖只有 `msedge-tts` 与 `sherpa-onnx`；`@zgsgs/dsh-speech` 只用于构建和测试（`devDependencies`），通用口播引擎已内联进 `lib/index.js`，安装时不会解析相邻仓库的 `file:../` 路径。
+`dsh-voice` 的运行时依赖只有 `msedge-tts` 与 `sherpa-onnx`；通用口播引擎已内置在仓库的 `src/speech-engine.ts`，构建时打进 `lib/index.js`，不再依赖相邻仓库或单独的 npm 包。
 
 然后在 profile 的 `dsh.profile.bundles` 中加入 `@zgsgs/dsh-voice`，再启动：
 
@@ -66,6 +75,12 @@ dsh --profile web
 ```sh
 npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在运行
 ```
+
+## 给其他插件接入
+
+设置页的「外部插件朗读」卡片底部有一句可复制的接入提示。把这句话粘到对方插件的 AI 工具里，它会读取仓库中的 [`docs/AI-INTEGRATION.md`](./docs/AI-INTEGRATION.md)，按规范注册来源、调用 `autoSpeak` / `speak` 并运行测试。
+
+插件侧只应在最终文本生成后调用朗读；原始模型流不会被 `dsh-voice` 自动朗读。
 
 ## 使用
 

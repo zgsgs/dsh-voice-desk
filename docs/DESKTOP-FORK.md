@@ -160,7 +160,7 @@ node scripts/link-builtin-model.mjs
 ## 0.8.2-desk.36.2
 
 - 简报语言规则现在只在 `dsh-brief/src/brief-rules.zh.json`，包含 role/权重、开场词、限制词、指标方向、动作词与播报模板。
-- 通用口播规则在 `@zgsgs/dsh-speech`，不内联中文简报关键词。
+- 通用口播规则在仓库内置的 `src/speech-engine.ts`，不内联中文简报关键词。
 - 行为与 `.36.1` 一致；新增语言加 `brief-rules.<locale>.json`。
 
 ## 0.8.2-desk.36.1
