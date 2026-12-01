@@ -1,8 +1,9 @@
-# dsh-voice
+# dsh-voice-desk
 
 English | [简体中文](./README.zh-CN.md)
 
-> **Desktop fork (secondary development).** This repository is a source copy of
+> **Non-official desktop fork (secondary development).** This repository is an
+> unofficial desktop fork of
 > [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2, adapted
 > for the DeepSeek Harness desktop shell (`dsh-app://`). The added config keys
 > (`asr.silenceMs`, `asr.stopAfterSend`, `asr.echoReference`) and the
@@ -12,7 +13,7 @@ Full-duplex voice mode for DeepSeek Harness: streamed ASR → LLM → TTS with b
 
 ## Status
 
-**v0.10.0-desk.7 — clean-clone release prep, bundled speech engine and one-click plugin onboarding.**
+**v0.10.0-desk.8 — public identity cleanup, clean-clone release prep, bundled speech engine and one-click plugin onboarding.**
 
 Speak into the composer mic: the assistant silences itself (playback stops,
 host synthesis queue drops), the running turn is cancelled (the stop-button
@@ -126,8 +127,8 @@ that another plugin's AI can read and follow; it points to
 Config (bundle patch row):
 
 ```yaml
-- id: voice
-  name: '@zgsgs/dsh-voice'
+- id: voice-desk
+  name: '@zgsgs/dsh-voice-desk'
   config:
     voice: zh-CN-XiaoxiaoNeural
     cacheDir: ~/.cache/dsh-voice/models   # optional, on-disk model cache

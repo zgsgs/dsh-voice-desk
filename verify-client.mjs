@@ -30,7 +30,7 @@ globalThis.window = {
 
 // 1. executing the bundle must only REGISTER the factory (lazy model)
 new Function('require', 'window', code)(requireShim, globalThis.window)
-if (!registered || registered.id !== '@zgsgs/dsh-voice') {
+if (!registered || registered.id !== '@zgsgs/dsh-voice-desk') {
   throw new Error(`bundle did not register expected entry: ${JSON.stringify(registered?.id)}`)
 }
 console.log('1. registration ok:', registered.id)

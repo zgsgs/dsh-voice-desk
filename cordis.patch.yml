@@ -1,4 +1,4 @@
-# dsh-voice bundle: host voice engine + client voice UI.
+# dsh-voice-desk bundle: host voice engine + client voice UI.
 - insert:
-    - id: voice
-      name: '@zgsgs/dsh-voice'
+    - id: voice-desk
+      name: '@zgsgs/dsh-voice-desk'

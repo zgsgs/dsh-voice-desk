@@ -43,7 +43,7 @@ import {
  * dsh-voice host half: llm/stream tap -> sentence segmentation -> TTS queue
  * -> SSE broadcast to browser clients.
  */
-export const name = 'voice'
+export const name = 'voice-desk'
 
 /** Product default; a user can pick another voice from the allowlist. */
 export const DEFAULT_VOICE = 'zh-CN-XiaoxiaoNeural'

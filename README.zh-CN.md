@@ -1,8 +1,8 @@
-# dsh-voice
+# dsh-voice-desk
 
 [English](./README.md) | 简体中文
 
-> **桌面版分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮（默认黄色 60%，可在设置里改颜色/透明度）与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要/简报不在此插件内；回复排版由 `@zgsgs/dsh-glance` 负责，本插件只朗读最终回复。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
+> **非官方桌面分支（二次开发）。** 本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的非官方桌面分支，针对 DeepSeek Harness 桌面壳（`dsh-app://`）做了适配：新增 `asr.silenceMs`、`asr.stopAfterSend`、`asr.echoReference`、`speech.*` 配置项，修掉了「同一回复每句念两遍」，加了朗读前清洗、逐句高亮（默认黄色 60%，可在设置里改颜色/透明度）与朗读中的网址/邮箱/本地路径过滤、英文整句跳过；摘要/简报不在此插件内；回复排版由 `@zgsgs/dsh-glance` 负责，本插件只朗读最终回复。逐条差异见 [docs/DESKTOP-FORK.md](./docs/DESKTOP-FORK.md)。
 
 DeepSeek Harness（dsh）的**全双工语音插件**：说话 → 语音识别 → 模型流式回答 → 语音朗读，并且支持**开口即打断**（barge-in）。
 
@@ -59,12 +59,12 @@ npm test
 
 ```sh
 npm pack
-npm install --prefix <profile> ./zgsgs-dsh-voice-<version>.tgz
+npm install --prefix <profile> ./zgsgs-dsh-voice-desk-<version>.tgz
 ```
 
-`dsh-voice` 的运行时依赖只有 `msedge-tts` 与 `sherpa-onnx`；通用口播引擎已内置在仓库的 `src/speech-engine.ts`，构建时打进 `lib/index.js`，不再依赖相邻仓库或单独的 npm 包。
+`dsh-voice-desk` 的运行时依赖只有 `msedge-tts` 与 `sherpa-onnx`；通用口播引擎已内置在仓库的 `src/speech-engine.ts`，构建时打进 `lib/index.js`，不再依赖相邻仓库或单独的 npm 包。
 
-然后在 profile 的 `dsh.profile.bundles` 中加入 `@zgsgs/dsh-voice`，再启动：
+然后在 profile 的 `dsh.profile.bundles` 中加入 `@zgsgs/dsh-voice-desk`，再启动：
 
 ```sh
 dsh --profile web
@@ -139,8 +139,8 @@ npm run prefetch          # 默认访问 http://127.0.0.1:3080，需 dsh 正在�
 在 dsh 的 bundle patch 中配置：
 
 ```yaml
-- id: voice
-  name: '@zgsgs/dsh-voice'
+- id: voice-desk
+  name: '@zgsgs/dsh-voice-desk'
   config:
     basePath: /dsh-voice-api               # HTTP 路由前缀（/dsh-voice-api/config 始终可作为引导路径）
     enabled: true                          # 关闭后不再挂接 llm/stream

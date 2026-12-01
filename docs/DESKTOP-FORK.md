@@ -1,6 +1,6 @@
 # 桌面版分支说明（dsh desktop fork）
 
-本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的源码复刻分支，保留上游的 MIT 许可证与历史，用于 DSH 桌面版（`dsh-app://`）的二次开发。
+本仓库是 [`haoku123/dsh-voice`](https://github.com/haoku123/dsh-voice) 0.8.2 的**非官方桌面分支**，保留上游的 MIT 许可证与历史，用于 DSH 桌面版（`dsh-app://`）的二次开发。公开发布身份为 `dsh-voice-desk`（npm `@zgsgs/dsh-voice-desk`），与上游 `haoku123/dsh-voice` 明确区分。
 
 ## 与上游的差异
 

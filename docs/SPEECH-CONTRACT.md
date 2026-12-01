@@ -1,6 +1,6 @@
 # DSH Voice 朗读契约
 
-> 状态：`0.10.0-desk.1` 起只保留两个插件——`@zgsgs/dsh-glance` 负责把回复排版成易读格式，`@zgsgs/dsh-voice` 负责朗读最终回复与语音输入。独立的 `@zgsgs/dsh-brief` 已停用，不再有 VoiceBrief sidecar、内容来源切换或摘要模式。
+> 状态：`0.10.0-desk.1` 起只保留两个插件——`@zgsgs/dsh-glance` 负责把回复排版成易读格式，`@zgsgs/dsh-voice-desk` 负责朗读最终回复与语音输入。独立的 `@zgsgs/dsh-brief` 已停用，不再有 VoiceBrief sidecar、内容来源切换或摘要模式。
 
 ## 1. 职责边界
 

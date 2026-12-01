@@ -28,7 +28,7 @@
 
 ## 4. 本机安装与重载
 
-- 本机开发时，profile 可用 `link:` 指向自己的仓库路径，例如 `"@zgsgs/dsh-voice": "link:<repo-path>"`；该路径只存在于本机 profile，不写进仓库。
+- 本机开发时，profile 可用 `link:` 指向自己的仓库路径，例如 `"@zgsgs/dsh-voice-desk": "link:<repo-path>"`；该路径只存在于本机 profile，不写进仓库。
 - 改完源码：`npm run build` → 插件页把 voice 关一下再开（或重启 Harness）→ 生效。
 - 首次使用复用内置 SenseVoice 模型：`node scripts/link-builtin-model.mjs`。
 

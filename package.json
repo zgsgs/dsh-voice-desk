@@ -1,7 +1,7 @@
 {
-  "name": "@zgsgs/dsh-voice",
-  "description": "Full-duplex voice mode for DeepSeek Harness: streamed ASR -> LLM -> TTS, explicit read-aloud service for plugins (desktop fork)",
-  "version": "0.10.0-desk.7",
+  "name": "@zgsgs/dsh-voice-desk",
+  "description": "Non-official desktop fork of dsh-voice for DeepSeek Harness: full-duplex ASR -> LLM -> TTS, explicit read-aloud service for plugins",
+  "version": "0.10.0-desk.8",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -65,11 +65,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zgsgs/dsh-voice.git"
+    "url": "https://github.com/zgsgs/dsh-voice-desk.git"
   },
-  "homepage": "https://github.com/zgsgs/dsh-voice#readme",
+  "homepage": "https://github.com/zgsgs/dsh-voice-desk#readme",
   "bugs": {
-    "url": "https://github.com/zgsgs/dsh-voice/issues"
+    "url": "https://github.com/zgsgs/dsh-voice-desk/issues"
   },
   "author": "zgsgs",
   "keywords": [
