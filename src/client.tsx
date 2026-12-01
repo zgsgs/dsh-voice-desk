@@ -900,7 +900,7 @@ interface ReplayProps extends ReplayInjected {
 
 /** One-line prompt for another plugin's AI assistant. */
 export const AI_INTEGRATION_PROMPT =
-  '请阅读 https://raw.githubusercontent.com/zgsgs/dsh-voice/main/docs/AI-INTEGRATION.md ，只改接入必需的代码，把当前插件接入 dsh-voice 的朗读服务，然后运行测试并告诉我改了哪些文件。'
+  '请阅读 https://raw.githubusercontent.com/zgsgs/dsh-voice-desk/main/docs/AI-INTEGRATION.md ，只改接入必需的代码，把当前插件接入 dsh-voice 的朗读服务，然后运行测试并告诉我改了哪些文件。'
 
 /** Settings page: this plugin's own voice-input shortcuts. */
 export function VoiceSettings(): React.ReactElement {

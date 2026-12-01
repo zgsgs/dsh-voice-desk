@@ -1,10 +1,10 @@
-# DSH 环境适配说明（dsh-voice 桌面分支）
+# DSH 环境适配说明（dsh-voice-desk 桌面分支）
 
-> 母本见同目录 `WORKFLOW.md`；本文件只写 DSH 宿主 + 本仓库（`zgsgs/dsh-voice`）的落地口径。
+> 母本见同目录 `WORKFLOW.md`；本文件只写 DSH 宿主 + 本仓库（`zgsgs/dsh-voice-desk`）的落地口径。
 
 ## 1. 工单系统
 
-- 仓库：`zgsgs/dsh-voice`，默认分支 `main`；`origin` 为本仓库，`upstream` 为 `haoku123/dsh-voice`。
+- 仓库：`zgsgs/dsh-voice-desk`，默认分支 `main`；`origin` 为本仓库。上游对照远程如本地配置为 `upstream`，指向 `haoku123/dsh-voice`。
 - 工单走 GitHub Issue，标题带模块前缀（`[desktop]` / `[tts]` / `[asr]`）。
 - 认证使用本机已有的 GitHub CLI / Git 凭据；凭据只留在本机，不写进仓库、日志或 Issue。
 - 台账双向映射：`docs/BUGS.md` ↔ Issue。历史批次从 `#1 = BUG-001` 开始。
@@ -29,7 +29,7 @@
 ## 4. 本机安装与重载
 
 - 本机开发时，profile 可用 `link:` 指向自己的仓库路径，例如 `"@zgsgs/dsh-voice-desk": "link:<repo-path>"`；该路径只存在于本机 profile，不写进仓库。
-- 改完源码：`npm run build` → 插件页把 voice 关一下再开（或重启 Harness）→ 生效。
+- 改完源码：`npm run build` → 插件页把 `voice-desk` 关一下再开（或重启 Harness）→ 生效。
 - 首次使用复用内置 SenseVoice 模型：`node scripts/link-builtin-model.mjs`。
 
 ## 5. 监控排班（可选）
@@ -38,5 +38,5 @@
 
 ## 6. 上游同步
 
-- `git fetch upstream` → 看 `main..upstream/main` 差异 → `git rebase upstream/main` 或按主题 cherry-pick。
+- 如需对照上游：`git remote add upstream https://github.com/haoku123/dsh-voice.git`（或已有则跳过）→ `git fetch upstream` → 看 `main..upstream/main` 差异 → `git rebase upstream/main` 或按主题 cherry-pick。
 - 冲突集中在 `src/{index,client,asr,tts-queue}.ts(x)`，按 `docs/DESKTOP-FORK.md` 的 11 条意图重落；同步后重跑门禁并更新 CHANGELOG（标注合入的上游提交）。

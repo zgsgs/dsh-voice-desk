@@ -10,6 +10,7 @@
 - **公开身份统一**：仓库与 npm 包名改为 `dsh-voice-desk` / `@zgsgs/dsh-voice-desk`，bundle id 改为 `voice-desk`，避免与上游 `haoku123/dsh-voice` 混淆或同 profile 冲突。
 - README 与 `docs/DESKTOP-FORK.md` 明确标注“非官方桌面分支”；`LICENSE` 保留上游 `haoku123` 版权并补充 `zgsgs` 的二次开发版权行。
 - 包描述、`repository`、`homepage`、`bugs` 同步到公开仓库地址。
+- 修正设置页「AI 接入复制卡」的 raw URL 与 `docs/workflow/ADAPT-DSH.md` 中的仓库地址，避免复制后仍指向旧的 `zgsgs/dsh-voice`。
 
 ## [0.10.0-desk.7] — 2026-12-01
 
