@@ -63,6 +63,9 @@
     "vitest": "^4.1.11"
   },
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/zgsgs/dsh-voice-desk.git"
