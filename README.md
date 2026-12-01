@@ -12,7 +12,7 @@ Full-duplex voice mode for DeepSeek Harness: streamed ASR → LLM → TTS with b
 
 ## Status
 
-**v0.8.2 — press-to-talk with a live caption.**
+**v0.10.0-desk.6 — explicit read-aloud service for the main chat and external plugins.**
 
 Speak into the composer mic: the assistant silences itself (playback stops,
 host synthesis queue drops), the running turn is cancelled (the stop-button
@@ -109,10 +109,16 @@ barge-in: speech edge ──▶ engine.skip() + POST /cancel (epoch bump)
 |-------|---------|
 | `GET /dsh-voice-api/stream` | SSE; `event: audio` frames `{sessionId, seq, text, audio(base64 MP3)}` |
 | `POST /dsh-voice-api/asr` | raw little-endian f32 PCM body → `{text}` via SenseVoice |
-| `POST /dsh-voice-api/cancel` | `{sessionId}` drops queued + in-flight synthesis (epoch bump) |
+| `POST /dsh-voice-api/register` | register an external source `{id, name?, version?}`; it appears in the settings tab |
+| `POST /dsh-voice-api/speak` | `{text, format?, source?, id?, interrupt?}`; unregistered `source` is rejected with 409 |
+| `POST /dsh-voice-api/cancel` | `{sessionId}`, `{source, id?}`, `{source, all:true}` or `{all:true}`; drops queued + in-flight synthesis |
 | `GET /dsh-voice-api/config` | ASR runtime config `{asr, basePath}`. Always served at this fixed path, so a client can discover a custom `basePath` |
 | `GET /dsh-voice-api/hf/*` | cache-through HF model proxy (mirrors to `cacheDir`) |
 | `GET /dsh-voice-api/*` | ping: `{ok, name, enabled}` |
+
+External plugins do not get their model output read automatically. They register through
+`ctx.get('dsh-voice')` and call `autoSpeak` / `speak`; the settings tab lists every
+registered source with its own switch. See [docs/VOICE-API.md](./docs/VOICE-API.md).
 
 Config (bundle patch row):
 

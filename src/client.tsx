@@ -41,7 +41,15 @@ export interface VoicePanelActions {
   connect(): void
   disconnect(): void
   skip(): void
+  /** Stop every queued/current sentence without closing the SSE stream. */
+  cancelAll?(): void
   subscribe(fn: (s: AudioState) => void): () => void
+}
+
+export interface VoiceControl {
+  action: 'cancel'
+  sessionId?: string
+  all?: boolean
 }
 
 export interface AudioState {
@@ -75,7 +83,16 @@ interface HostConfig {
   }
   rate?: number
   volume?: number
+  /** External plugins currently registered with the host speech service. */
+  sources?: VoiceSourceInfo[]
   basePath: string
+}
+
+export interface VoiceSourceInfo {
+  id: string
+  name: string
+  version?: string
+  enabled: boolean
 }
 
 let cachedConfig: HostConfig | null = null
@@ -533,7 +550,11 @@ export function apply(ctx: any): void {
         // route and is only fired while the session has a running turn.
         inject: (sessionId): MicSlotActions => ({
           skipPlayback: () => {
-            engine.skip()
+            // Stop every source, not just the main turn: the mic is also
+            // the explicit "stop reading" button, and an external plugin may
+            // be the one currently speaking.
+            if (typeof engine.cancelAll === 'function') engine.cancelAll()
+            else engine.skip()
             if (sessionId !== undefined) {
               void fetch(apiUrl('/cancel'), {
                 method: 'POST',
@@ -655,6 +676,7 @@ function createAudioEngine(): VoicePanelActions {
   let connecting = false
   /** Current frame's session, used to cancel host-side synthesis on skip. */
   let activeSessionId: string | null = null
+  let currentUrl: string | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   const notify = (): void => {
@@ -664,6 +686,23 @@ function createAudioEngine(): VoicePanelActions {
   const setState = (patch: Partial<AudioState>): void => {
     state = { ...state, ...patch }
     notify()
+  }
+
+  /** Release the element and its blob URL without touching the queue. */
+  const releaseAudio = (): void => {
+    if (currentUrl !== null) {
+      URL.revokeObjectURL(currentUrl)
+      currentUrl = null
+    }
+    audio.pause()
+    try {
+      audio.removeAttribute('src')
+      audio.load()
+    } catch {
+      // jsdom / older engines may not implement load(); pause already suffices.
+    }
+    audio.onended = null
+    audio.onerror = null
   }
 
   const playNext = (): void => {
@@ -678,15 +717,15 @@ function createAudioEngine(): VoicePanelActions {
     // Ensure the shared graph exists before the element plays, so the echo
     // reference is wired before any audio reaches the speakers.
     ensureAudioCtx()
-    const url = base64ToAudioUrl(frame.audio)
-    audio.src = url
+    currentUrl = base64ToAudioUrl(frame.audio)
+    audio.src = currentUrl
     audio.onended = () => {
-      URL.revokeObjectURL(url)
+      releaseAudio()
       clearSpokenHighlight()
       playNext()
     }
     audio.onerror = () => {
-      URL.revokeObjectURL(url)
+      releaseAudio()
       clearSpokenHighlight()
       playNext()
     }
@@ -731,6 +770,16 @@ function createAudioEngine(): VoicePanelActions {
           queue.push(frame)
           if (audio.paused) playNext()
         })
+        source.addEventListener('control', (e: MessageEvent<string>) => {
+          let control: VoiceControl
+          try {
+            control = JSON.parse(e.data) as VoiceControl
+          } catch {
+            return
+          }
+          if (control.action !== 'cancel') return
+          cancelPlayback(control.sessionId, control.all === true)
+        })
       })
       .catch(() => {
         // Config unreachable: retry on the next mount rather than retrying in
@@ -755,28 +804,65 @@ function createAudioEngine(): VoicePanelActions {
     setState({ connected: false, playing: false, caption: null })
   }
 
+  /**
+   * Local half of a host cancel: drop matching queued frames, and if the
+   * speaker is currently reading that session, unload it and continue with
+   * any frames from other sources.
+   */
+  const cancelPlayback = (sessionId?: string, all = false): void => {
+    if (all) {
+      queue.length = 0
+      activeSessionId = null
+      replayMessageId = null
+      releaseAudio()
+      clearSpokenHighlight()
+      resetSpokenCursor()
+      setState({ playing: false, caption: null, sessionId: null })
+      return
+    }
+    if (!sessionId) return
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].sessionId === sessionId) queue.splice(i, 1)
+    }
+    if (state.sessionId !== sessionId && activeSessionId !== sessionId) return
+    activeSessionId = null
+    replayMessageId = null
+    releaseAudio()
+    clearSpokenHighlight()
+    resetSpokenCursor()
+    if (queue.length > 0) {
+      playNext()
+    } else {
+      setState({ playing: false, caption: null, sessionId: null })
+    }
+  }
+
+  /** Global stop: clear every source locally and tell the host to cancel all. */
+  const cancelAll = (): void => {
+    cancelPlayback(undefined, true)
+    void fetch(apiUrl('/cancel'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ all: true }),
+    }).catch(() => undefined)
+  }
+
   const skip = (): void => {
     queue.length = 0
     clearSpokenHighlight()
     resetSpokenCursor()
     replayMessageId = null
-    audio.pause()
-    try {
-      audio.removeAttribute('src')
-      audio.load()
-    } catch {
-      // jsdom / older engines may not implement load(); pause already suffices.
-    }
-    audio.onended = null
-    audio.onerror = null
+    const cancelSessionId = activeSessionId ?? state.sessionId
+    activeSessionId = null
+    releaseAudio()
     setState({ playing: false, caption: null, sessionId: null })
     // Drop sentences the host has queued but not synthesized yet, then reopen
     // the SSE stream so old audio cannot keep trailing in after the barge-in.
-    if (activeSessionId !== null) {
+    if (cancelSessionId !== null) {
       void fetch(apiUrl('/cancel'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ sessionId: activeSessionId }),
+        body: JSON.stringify({ sessionId: cancelSessionId }),
       }).catch(() => undefined)
     }
     source?.close()
@@ -796,7 +882,7 @@ function createAudioEngine(): VoicePanelActions {
     }
   }
 
-  sharedEngine = { connect, disconnect, skip, subscribe }
+  sharedEngine = { connect, disconnect, skip, cancelAll, subscribe }
   return sharedEngine
 }
 
@@ -824,6 +910,9 @@ export function VoiceSettings(): React.ReactElement {
   const [ttsVoice, setTtsVoiceState] = useState('')
   const [ttsVoiceSaved, setTtsVoiceSaved] = useState('')
   const [ttsVoiceBusy, setTtsVoiceBusy] = useState(false)
+  const [sources, setSources] = useState<VoiceSourceInfo[]>([])
+  const [sourceError, setSourceError] = useState<string | null>(null)
+  const [sourceBusy, setSourceBusy] = useState<string | null>(null)
   useEffect(() => {
     const sync = (): void => setKeysState(shortcutSettings())
     sync()
@@ -854,6 +943,18 @@ export function VoiceSettings(): React.ReactElement {
           setTtsInfo(info)
           setTtsVoiceState(info.voice)
           setTtsVoiceSaved(info.voice)
+          setSources(Array.isArray(c.sources) ? c.sources : [])
+          // The page-level config is cached; refresh the source registry once
+          // the settings tab opens so a plugin registered after app start is
+          // visible here without restarting DSH.
+          void fetch(apiUrl('/config'))
+            .then((r) => (r.ok ? r.json() as Promise<HostConfig> : null))
+            .then((fresh) => {
+              if (!cancelled && fresh !== null) {
+                setSources(Array.isArray(fresh.sources) ? fresh.sources : [])
+              }
+            })
+            .catch(() => undefined)
         }
       })
       .catch(() => {
@@ -893,6 +994,31 @@ export function VoiceSettings(): React.ReactElement {
   const updateSpeech = (patch: Partial<SpeechSettings>): void => {
     setSpeechSetting(patch)
     setSpeechError(null)
+  }
+  /**
+   * Per-plugin switch. The host is authoritative; this is an optimistic
+   * update so the row reacts immediately, reverted if the POST fails.
+   */
+  const toggleSource = async (id: string, enabled: boolean): Promise<void> => {
+    if (sourceBusy !== null) return
+    const previous = sources
+    setSourceBusy(id)
+    setSourceError(null)
+    setSources((current) => current.map((source) =>
+      source.id === id ? { ...source, enabled } : source))
+    try {
+      const response = await fetch(apiUrl('/settings'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sources: { [id]: enabled } }),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    } catch {
+      setSources(previous)
+      setSourceError('插件开关没有保存成功，请检查宿主是否在线')
+    } finally {
+      setSourceBusy(null)
+    }
   }
   const isCustomTts = ttsInfo?.provider === 'openai-compatible'
   const ttsVoiceDirty = normalizeProviderVoice(ttsVoice) !== ttsVoiceSaved
@@ -1124,6 +1250,42 @@ export function VoiceSettings(): React.ReactElement {
           </div>
         </div>
       </div>
+      <div className="dshv-setting dshv-setting-sources">
+        <div className="dshv-setting-copy">
+          <div className="dshv-setting-label">外部插件朗读</div>
+          <div className="dshv-setting-hint">
+            已注册的插件会出现在这里。关闭后，该插件的自动朗读和主动朗读都会被跳过；主对话不受影响。
+          </div>
+          {sourceError === null ? null : <div className="dshv-setting-error" role="alert">{sourceError}</div>}
+        </div>
+        <div className="dshv-source-list">
+          {sources.length === 0 ? (
+            <div className="dshv-settings-empty">还没有插件注册朗读。插件接入后会出现在这里。</div>
+          ) : sources.map((source) => (
+            <div className="dshv-source-row" key={source.id}>
+              <div className="dshv-source-copy">
+                <span className="dshv-source-name">{source.name}</span>
+                <span className="dshv-source-id">
+                  {source.id}{source.version === undefined ? '' : ` · v${source.version}`}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                className="dshv-source-switch"
+                data-on={source.enabled ? 'true' : undefined}
+                disabled={sourceBusy === source.id}
+                aria-checked={source.enabled}
+                aria-label={`${source.enabled ? '关闭' : '开启'}${source.name}朗读`}
+                title={source.enabled ? '已开启，点击关闭' : '已关闭，点击开启'}
+                onClick={() => void toggleSource(source.id, !source.enabled)}
+              >
+                <span className="dshv-source-knob" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
       </div>
     </section>
   )
@@ -1227,7 +1389,7 @@ const STATE_COLOR: Record<AsrState, string> = {
 }
 
 // Shared keyframes + hover styles (GitHub-dark palette). Injected once.
-const UI_CSS = `
+export const UI_CSS = `
 @keyframes dshv-fadein { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
 @keyframes dshv-eq { 0%, 100% { transform: scaleY(0.35) } 50% { transform: scaleY(1) } }
 @keyframes dshv-spin { to { transform: rotate(360deg) } }
@@ -1275,6 +1437,12 @@ const UI_CSS = `
 }
 .dshv-icon-btn[data-state='error'] { color: var(--dsw-alias-state-error-primary, #f85149) }
 .dshv-icon-btn[data-state='busy'] { color: var(--dsw-alias-label-tertiary, #8b949e) }
+/* A dedicated stop target while audio plays: the mic still starts dictation,
+   so users need one obvious way to silence the speaker. */
+.dshv-stop-speech {
+  color: var(--dsw-alias-state-error-primary, #f85149);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 12%, transparent);
+}
 /* Recording is a mode, not a hover tint: the glyph becomes a stop square and
    the button gets a soft red well plus a breathing ring, so it is obvious that
    a click will stop dictation. */
@@ -1354,6 +1522,31 @@ const UI_CSS = `
   font-weight: 500;
 }
 .dshv-setting-keys, .dshv-setting-highlight, .dshv-setting-speech { display: block }
+.dshv-setting-sources { display: block }
+.dshv-source-list { display: flex; flex-direction: column; gap: 2px; width: 100%; margin-top: 10px }
+.dshv-source-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-width: 0; padding: 6px 0;
+  border-top: .5px solid var(--dsw-alias-border-l3, rgba(127,127,127,.18));
+}
+.dshv-source-row:first-child { border-top: 0; padding-top: 2px }
+.dshv-source-copy { display: flex; flex-direction: column; min-width: 0; gap: 1px }
+.dshv-source-name { font-size: 13px; line-height: 19px; color: var(--dsw-alias-label-primary, #24292f); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dshv-source-id { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary, #8b949e); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.dshv-source-switch {
+  position: relative; flex: none; width: 36px; height: 20px; padding: 0; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l3, #d0d7de); border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2, #f0f2f5); transition: background .16s ease, border-color .16s ease;
+}
+.dshv-source-switch[data-on='true'] { background: #2da44e; border-color: #2da44e }
+.dshv-source-switch:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4d6bfe); outline-offset: 2px }
+.dshv-source-switch:disabled { opacity: .52; cursor: default }
+.dshv-source-knob {
+  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.22); transition: transform .16s ease;
+}
+.dshv-source-switch[data-on='true'] .dshv-source-knob { transform: translateX(16px) }
+.dshv-settings-empty { padding: 10px 0 2px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary, #8b949e) }
 .dshv-speech-controls {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px;
   margin-top: 10px;
@@ -2547,6 +2740,20 @@ export function MicButton({ useSession, useInput, inputActions, skipPlayback, ca
             </button>
           </span>
         </Tooltip>
+        {playing ? (
+          <Tooltip label="停止朗读" side="top" portal>
+            <span className="dshv-tip-anchor">
+              <button
+                className="dshv-icon-btn dshv-stop-speech"
+                data-dshv="stop-speech"
+                onClick={skipPlayback}
+                aria-label="停止朗读"
+              >
+                <IconStopFillRegular size={14} />
+              </button>
+            </span>
+          </Tooltip>
+        ) : null}
         <Tooltip
           label={
             error ??

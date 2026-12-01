@@ -377,7 +377,7 @@ async function* mockStream() {
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
 
-const options = { provider: 'test', model: 'test', messages: [], sessionId: 'sess-1' }
+const options = { provider: 'test', model: 'test', messages: [], sessionId: 'session-1' }
 const wrapped = llmStream(options, mockStream)
 
 // consume the wrapped stream; chunks must pass through unchanged
@@ -397,7 +397,7 @@ for (const f of frames) {
   console.log(`    [${f.sessionId} #${f.seq}] ${f.text} | audio=${f.audio.length}b b64`)
 }
 if (frames.length < 2) throw new Error(`expected 2 voice frames, got ${frames.length}`)
-if (frames.some((f) => f.sessionId !== 'sess-1')) throw new Error('wrong sessionId on frame')
+if (frames.some((f) => f.sessionId !== 'session-1')) throw new Error('wrong sessionId on frame')
 if (frames[0].text !== '这是第一句说完。') throw new Error('first sentence wrong: ' + frames[0].text)
 if (!frames.every((f) => f.audio && f.audio.length > 100)) throw new Error('audio payload missing')
 if (!fakeTts.calls.length || fakeTts.calls.some((c) => c.body.voice !== 'alloy')) {

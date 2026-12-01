@@ -81,12 +81,17 @@ if (typeof micActions.skipPlayback !== 'function') throw new Error('skipPlayback
 if (typeof micActions.cancelTurn !== 'function') throw new Error('cancelTurn missing')
 console.log('  ok  mic inject face carries skipPlayback + cancelTurn')
 
-// 1. skipPlayback: POSTs the host cancel route with the right sessionId
+// 1. skipPlayback: stops every source, then posts this session as well.
 micActions.skipPlayback()
-const cancelCall = fetchCalls.find((c) => c.url === '/dsh-voice-api/cancel')
-if (!cancelCall) throw new Error('skipPlayback did not call the host cancel route')
-if (!cancelCall.body.includes('sess-barge')) throw new Error('wrong body: ' + cancelCall.body)
-console.log('  ok  skipPlayback drops the host synthesis queue via /cancel')
+const cancelCalls = fetchCalls.filter((c) => c.url === '/dsh-voice-api/cancel')
+if (cancelCalls.length === 0) throw new Error('skipPlayback did not call the host cancel route')
+if (!cancelCalls.some((c) => c.body.includes('"all":true'))) {
+  throw new Error('skipPlayback did not cancel all sources: ' + JSON.stringify(cancelCalls))
+}
+if (!cancelCalls.some((c) => c.body.includes('sess-barge'))) {
+  throw new Error('skipPlayback did not name the session: ' + JSON.stringify(cancelCalls))
+}
+console.log('  ok  skipPlayback drops every source via /cancel (all + session)')
 
 // 2. cancelTurn: routes through the session cancel (stop-button path)
 micActions.cancelTurn()

@@ -189,6 +189,61 @@ export interface Config {
   tts: TtsRuntimeConfig
 }
 
+/** A cancel instruction sent to every connected browser. */
+export type VoiceControl = { action: 'cancel'; sessionId?: string; all?: boolean }
+
+export interface VoiceSpeakInput {
+  /** Unique per utterance; used by cancel. Omitted ids are generated. */
+  id?: string
+  text: string
+  /** markdown (default) runs the speech cleaner; plain is read as written. */
+  format?: 'markdown' | 'plain'
+  /** Near-duplicate protection across twin dispatches; defaults to id. */
+  dedupeKey?: string
+  /** Stop this source's earlier speech before enqueuing the new one. */
+  interrupt?: boolean
+}
+
+export interface VoiceSpeakResult {
+  ok: boolean
+  id?: string
+  queued?: number
+  deduped?: boolean
+  reason?: 'disabled' | 'auto-off' | 'empty' | 'unregistered' | 'too-long'
+}
+
+export interface VoiceSourceInfo {
+  id: string
+  name: string
+  version?: string
+  enabled: boolean
+}
+
+export interface VoiceStatus {
+  autoRead: boolean
+  queued: number
+  activeSessions: number
+  sources: VoiceSourceInfo[]
+}
+
+export interface VoiceSourceHandle {
+  readonly id: string
+  autoSpeak(input: VoiceSpeakInput): VoiceSpeakResult
+  speak(input: VoiceSpeakInput): VoiceSpeakResult
+  cancel(input?: { id?: string; all?: boolean }): void
+  status(): VoiceStatus
+  dispose(): void
+}
+
+export interface VoiceService {
+  readonly version: 1
+  readonly capabilities: readonly string[]
+  register(input: { id: string; name?: string; version?: string }): VoiceSourceHandle
+  sources(): VoiceSourceInfo[]
+  cancelAll(): void
+  status(): VoiceStatus
+}
+
 export const Config: z<Config> = z.object({
   basePath: z.string().default('/dsh-voice-api'),
   voice: z.string().default('zh-CN-XiaoxiaoNeural'),
@@ -261,6 +316,39 @@ function buildProviders(tts: TtsRuntimeConfig): TtsProvider[] {
   return providers
 }
 
+/** External source ids are stable, printable package-ish names. */
+function normalizeSourceId(value: unknown): string {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(raw) ? raw : ''
+}
+
+function normalizeSourceName(value: unknown, fallback: string): string {
+  const raw = typeof value === 'string' ? value : ''
+  const clean = raw.replace(/[\u0000-\u001f\u007f]+/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 80)
+  return clean || fallback
+}
+
+function normalizeSourceVersion(value: unknown): string | undefined {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  return raw ? raw.slice(0, 40) : undefined
+}
+
+function normalizeRequestId(value: unknown): string {
+  const raw = typeof value === 'string' ? value : ''
+  return raw.replace(/[\u0000-\u001f\u007f]+/gu, '').trim().slice(0, 120)
+}
+
+/**
+ * Auto playback belongs to the main conversation only.
+ *
+ * Plugins that call the model for their own UI (course desk, media desk,
+ * mnemon, ...) use a non-`session-*` id. They opt in through the service
+ * below; their llm/stream hops must never be spoken implicitly.
+ */
+function isMainConversation(sessionId: string): boolean {
+  return /^session(?:-|$)/.test(sessionId)
+}
+
 export function apply(ctx: Context, config: Config): void {
   const base = config.basePath.replace(/\/+$/, '') || BOOTSTRAP_BASE
 
@@ -317,6 +405,9 @@ export function apply(ctx: Context, config: Config): void {
         rate: config.rate,
         volume: config.volume,
         autoRead: config.reply.mode === 'auto',
+        ...(savedSettings.disabledSources === undefined || savedSettings.disabledSources.length === 0
+          ? {}
+          : { disabledSources: savedSettings.disabledSources }),
         ...(savedSettings.ttsVoice === undefined ? {} : { ttsVoice: savedSettings.ttsVoice }),
       })
     } catch (error) {
@@ -379,6 +470,199 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => unsubscribe)
 
+  // --- external speech service: registration, per-source switches, cancel ---
+  // A plugin must register before it can speak. That is what makes the
+  // settings list possible: an unknown source has no handle and no display
+  // name, so it cannot silently ride on the main conversation's auto-read.
+  const controlClients = new Set<(control: VoiceControl) => void>()
+  const registeredSources = new Map<string, {
+    name: string
+    version?: string
+    /** Keeps a disposed HMR handle from deleting the newer registration. */
+    token: symbol
+  }>()
+  let disabledSources = new Set<string>(savedSettings?.disabledSources ?? [])
+  const requests = new Map<string, { source: string; sessionId: string }>()
+  /** Request-level twin-dispatch damping, separate from the queue's sentence cache. */
+  const recentExternal = new Map<string, number>()
+  const EXTERNAL_DEDUPE_MS = 5_000
+  let requestCounter = 0
+  const MAX_EXTERNAL_TEXT = 20_000
+
+  const sourceList = (): VoiceSourceInfo[] =>
+    [...registeredSources.entries()]
+      .map(([id, source]) => ({
+        id,
+        name: source.name,
+        ...(source.version === undefined ? {} : { version: source.version }),
+        enabled: !disabledSources.has(id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id))
+
+  const voiceStatus = (): VoiceStatus => {
+    const stats = queue.stats()
+    return {
+      autoRead: (config.reply?.mode ?? 'auto') === 'auto',
+      queued: stats.pending,
+      activeSessions: stats.activeSessions,
+      sources: sourceList(),
+    }
+  }
+
+  const broadcastControl = (control: VoiceControl): void => {
+    for (const send of controlClients) {
+      try {
+        send(control)
+      } catch {
+        // The SSE close handler removes dead clients.
+      }
+    }
+  }
+
+  const cancelAllSpeech = (): void => {
+    queue.cancelAll()
+    requests.clear()
+    recentExternal.clear()
+    broadcastControl({ action: 'cancel', all: true })
+  }
+
+  const cancelRequest = (source: string, id: string): void => {
+    const key = `${source}\u0000${id}`
+    const request = requests.get(key)
+    if (!request) return
+    requests.delete(key)
+    queue.cancel(request.sessionId)
+    broadcastControl({ action: 'cancel', sessionId: request.sessionId })
+  }
+
+  const cancelSource = (source: string, id?: string, all = false): void => {
+    if (all) {
+      for (const [key, request] of requests) {
+        if (request.source !== source) continue
+        requests.delete(key)
+        queue.cancel(request.sessionId)
+        broadcastControl({ action: 'cancel', sessionId: request.sessionId })
+      }
+      recentExternal.clear()
+      return
+    }
+    if (id) {
+      cancelRequest(source, id)
+      return
+    }
+    for (const [key, request] of requests) {
+      if (request.source !== source) continue
+      requests.delete(key)
+      queue.cancel(request.sessionId)
+      broadcastControl({ action: 'cancel', sessionId: request.sessionId })
+    }
+    recentExternal.clear()
+  }
+
+  const enqueueForSource = (
+    source: string,
+    input: VoiceSpeakInput,
+    behavior: { respectDisabled: boolean; respectAuto: boolean },
+  ): VoiceSpeakResult => {
+    if (behavior.respectDisabled && disabledSources.has(source)) {
+      return { ok: false, reason: 'disabled' }
+    }
+    if (behavior.respectAuto && (config.reply?.mode ?? 'auto') !== 'auto') {
+      return { ok: false, reason: 'auto-off' }
+    }
+    const raw = typeof input?.text === 'string' ? input.text.trim() : ''
+    if (raw === '') return { ok: false, reason: 'empty' }
+    if (raw.length > MAX_EXTERNAL_TEXT) return { ok: false, reason: 'too-long' }
+    const id = normalizeRequestId(input?.id) ||
+      `${source}-${Date.now().toString(36)}-${++requestCounter}`
+    if (input?.interrupt) cancelSource(source)
+    // A twin dispatch of the same request within the window is the same
+    // utterance, not a reason to read the reply twice.
+    const dedupeKey = (typeof input?.dedupeKey === 'string' && input.dedupeKey.trim())
+      ? input.dedupeKey.trim().slice(0, 160)
+      : id
+    const dedupeStoreKey = `${source}\u0000${dedupeKey}`
+    const now = Date.now()
+    for (const [key, at] of recentExternal) {
+      if (now - at > EXTERNAL_DEDUPE_MS * 4) recentExternal.delete(key)
+    }
+    const previous = recentExternal.get(dedupeStoreKey)
+    if (previous !== undefined && now - previous < EXTERNAL_DEDUPE_MS) {
+      return { ok: true, id, queued: 0, deduped: true }
+    }
+    recentExternal.set(dedupeStoreKey, now)
+    const text = input?.format === 'plain' ? raw : speechForReply(raw, speech).trim()
+    if (text === '') return { ok: false, reason: 'empty' }
+    const { sentences, tail } = splitSentences(text)
+    const pieces = [...sentences, tail]
+      .map((piece) => piece.trim())
+      .filter((piece) => piece.length > 0)
+    if (pieces.length === 0) return { ok: false, reason: 'empty' }
+
+    const key = `${source}\u0000${id}`
+    const previousRequest = requests.get(key)
+    if (previousRequest) {
+      // Reusing an id replaces the old utterance instead of queueing both.
+      requests.delete(key)
+      queue.cancel(previousRequest.sessionId)
+      broadcastControl({ action: 'cancel', sessionId: previousRequest.sessionId })
+    }
+    const sessionId = `ext:${source}:${id}`.slice(0, 200)
+    requests.set(key, { source, sessionId })
+    for (const piece of pieces) queue.enqueue(sessionId, piece)
+    return { ok: true, id, queued: pieces.length }
+  }
+
+  const registerSource = (input: unknown): VoiceSourceHandle => {
+    const value = input as { id?: unknown; name?: unknown; version?: unknown } | null
+    const id = normalizeSourceId(value?.id)
+    if (id === '') {
+      throw new TypeError('source id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+    }
+    const token = Symbol(id)
+    registeredSources.set(id, {
+      name: normalizeSourceName(value?.name, id),
+      version: normalizeSourceVersion(value?.version),
+      token,
+    })
+    return {
+      id,
+      autoSpeak: (speakInput) => enqueueForSource(id, speakInput, {
+        respectDisabled: true,
+        respectAuto: true,
+      }),
+      speak: (speakInput) => enqueueForSource(id, speakInput, {
+        respectDisabled: true,
+        respectAuto: false,
+      }),
+      cancel: (cancelInput) => cancelSource(id, cancelInput?.id, cancelInput?.all),
+      status: voiceStatus,
+      dispose: () => {
+        if (registeredSources.get(id)?.token !== token) return
+        registeredSources.delete(id)
+        cancelSource(id)
+      },
+    }
+  }
+
+  const service: VoiceService = {
+    version: 1,
+    capabilities: ['register', 'autoSpeak', 'speak', 'cancel', 'cancelAll', 'status'],
+    register: registerSource,
+    sources: sourceList,
+    cancelAll: cancelAllSpeech,
+    status: voiceStatus,
+  }
+  const provider = (ctx as unknown as {
+    provide?: (name: string, value: unknown) => void
+  }).provide
+  if (typeof provider === 'function') {
+    provider.call(ctx, 'dsh-voice', service)
+  } else {
+    // eslint-disable-next-line no-console
+    console.warn('[dsh-voice] ctx.provide is unavailable; external plugins cannot register')
+  }
+
   // --- llm/stream lossless tap: segment and enqueue, never block the model. ---
   /**
    * Request objects already tapped (belt only: never tap one object twice).
@@ -396,6 +680,10 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('llm/stream', (options: GenerateOptions, next): AsyncIterable<StreamChunk> => {
     const sessionId = options.sessionId
     if (!config.enabled || sessionId === undefined) return next()
+    // Only the main conversation is auto-read. Plugin-owned model calls use
+    // `dsh-*` / `mnemon-*` session ids; they must opt in through the service
+    // below instead of being mistaken for another assistant reply.
+    if (!isMainConversation(sessionId)) return next()
     // Auxiliary model calls (session title, context compaction, auto-review)
     // are not the assistant's reply; reading them aloud is pure noise.
     if (options.purpose !== undefined) return next()
@@ -432,7 +720,11 @@ export function apply(ctx: Context, config: Config): void {
         const send = (frame: VoiceFrame): void => {
           res.write(`event: audio\ndata: ${JSON.stringify(frame)}\n\n`)
         }
+        const sendControl = (control: VoiceControl): void => {
+          res.write(`event: control\ndata: ${JSON.stringify(control)}\n\n`)
+        }
         clients.add(send)
+        controlClients.add(sendControl)
         // Opening the voice socket at app connect hides the first-sentence
         // handshake; a failure is retried when the first sentence arrives.
         queue.prewarm('zh')
@@ -442,6 +734,7 @@ export function apply(ctx: Context, config: Config): void {
         const cleanup = (): void => {
           clearInterval(heartbeat)
           clients.delete(send)
+          controlClients.delete(sendControl)
         }
         req.on('close', cleanup)
         res.on('close', cleanup)
@@ -452,6 +745,40 @@ export function apply(ctx: Context, config: Config): void {
   // Replay one assistant message on demand (manual reply mode / per-message
   // play icon). The text arrives from the client, is cleaned with the same
   // speech rules as auto playback, then goes through the session queue.
+  // Register a non-host plugin over HTTP. Same-process plugins should use
+  // `ctx.get('dsh-voice').register(...)`; this is the fallback for another
+  // process. Registration only adds metadata; `POST /speak` with `source`
+  // still respects the per-source switch in the settings page.
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: `${base}/register`,
+      handler: (req, res) => {
+        let body = ''
+        req.on('data', (c) => {
+          body += c
+        })
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}') as {
+              id?: unknown
+              name?: unknown
+              version?: unknown
+            }
+            const handle = registerSource(parsed)
+            res.statusCode = 200
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ ok: true, source: handle.id }))
+          } catch (error) {
+            res.statusCode = 400
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ ok: false, error: String((error as Error)?.message ?? error) }))
+          }
+        })
+      },
+    }),
+  )
+
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
@@ -461,27 +788,69 @@ export function apply(ctx: Context, config: Config): void {
         req.on('data', (c) => {
           body += c
         })
-        req.on('end', async () => {
+        req.on('end', () => {
           let sessionId = ''
           let text = ''
           let raw = ''
+          let source = ''
+          let id = ''
+          let format: 'markdown' | 'plain' | undefined
+          let interrupt = false
           try {
-            const parsed = JSON.parse(body || '{}') as { sessionId?: unknown; text?: unknown; raw?: unknown }
+            const parsed = JSON.parse(body || '{}') as {
+              sessionId?: unknown
+              text?: unknown
+              raw?: unknown
+              source?: unknown
+              id?: unknown
+              format?: unknown
+              interrupt?: unknown
+            }
             if (typeof parsed.sessionId === 'string') sessionId = parsed.sessionId
             if (typeof parsed.text === 'string') text = parsed.text
             if (typeof parsed.raw === 'string') raw = parsed.raw
+            if (typeof parsed.source === 'string') source = parsed.source.trim()
+            if (typeof parsed.id === 'string') id = parsed.id
+            if (parsed.format === 'markdown' || parsed.format === 'plain') format = parsed.format
+            if (typeof parsed.interrupt === 'boolean') interrupt = parsed.interrupt
           } catch {
             // malformed body: answer 400 below
           }
-          if (sessionId === '' || text === '') {
+          const sourceText = raw || text
+          if (sourceText === '') {
             res.statusCode = 400
             res.setHeader('content-type', 'application/json')
-            res.end(JSON.stringify({ error: 'sessionId and text are required' }))
+            res.end(JSON.stringify({ ok: false, error: 'text is required' }))
+            return
+          }
+          if (source !== '') {
+            if (!registeredSources.has(source)) {
+              res.statusCode = 409
+              res.setHeader('content-type', 'application/json')
+              res.end(JSON.stringify({ ok: false, reason: 'unregistered' }))
+              return
+            }
+            const result = enqueueForSource(source, {
+              id: id || undefined,
+              text: sourceText,
+              ...(format === undefined ? {} : { format }),
+              interrupt,
+            }, { respectDisabled: true, respectAuto: false })
+            res.statusCode = 200
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify(result))
+            return
+          }
+          if (sessionId === '') {
+            res.statusCode = 400
+            res.setHeader('content-type', 'application/json')
+            res.end(JSON.stringify({ ok: false, error: 'sessionId and text are required' }))
             return
           }
           try {
-            const source = (raw || text).slice(0, 20_000)
-            const speechText = speechForReply(source, speech).trim()
+            // Legacy internal path: the client already has the cleaned text,
+            // and this route is only used by dsh-voice's own replay button.
+            const speechText = speechForReply(sourceText, speech).trim()
             if (speechText) {
               const { sentences, tail } = splitSentences(speechText)
               for (const piece of [...sentences, tail]) {
@@ -513,12 +882,31 @@ export function apply(ctx: Context, config: Config): void {
         })
         req.on('end', () => {
           let sessionId: string | undefined
+          let source: string | undefined
+          let id: string | undefined
+          let all = false
           try {
-            sessionId = JSON.parse(body || '{}').sessionId
+            const parsed = JSON.parse(body || '{}') as {
+              sessionId?: unknown
+              source?: unknown
+              id?: unknown
+              all?: unknown
+            }
+            if (typeof parsed.sessionId === 'string') sessionId = parsed.sessionId
+            if (typeof parsed.source === 'string') source = parsed.source
+            if (typeof parsed.id === 'string') id = parsed.id
+            if (typeof parsed.all === 'boolean') all = parsed.all
           } catch {
             // ignore malformed body
           }
-          if (sessionId) queue.cancel(sessionId)
+          if (all) {
+            cancelAllSpeech()
+          } else if (source) {
+            cancelSource(source, id)
+          } else if (sessionId) {
+            queue.cancel(sessionId)
+            broadcastControl({ action: 'cancel', sessionId })
+          }
           res.statusCode = 200
           res.setHeader('content-type', 'application/json')
           res.end(JSON.stringify({ ok: true }))
@@ -562,6 +950,20 @@ export function apply(ctx: Context, config: Config): void {
             if (typeof patch.autoRead === 'boolean') {
               config.reply = { mode: patch.autoRead ? 'auto' : 'manual' }
             }
+            // Settings page sends `sources: { [id]: boolean }`. The id may be
+            // for a plugin that is temporarily unloaded; keeping it means the
+            // switch is ready when that plugin registers again.
+            if (patch.sources !== null && typeof patch.sources === 'object' && !Array.isArray(patch.sources)) {
+              for (const [rawId, enabled] of Object.entries(patch.sources as Record<string, unknown>)) {
+                const id = normalizeSourceId(rawId)
+                if (id === '' || typeof enabled !== 'boolean') continue
+                if (enabled) disabledSources.delete(id)
+                else disabledSources.add(id)
+              }
+              if (disabledSources.size > 100) {
+                disabledSources = new Set([...disabledSources].slice(0, 100))
+              }
+            }
             config.rate = rate
             config.volume = volume
             if (voice !== queueVoice) {
@@ -577,6 +979,7 @@ export function apply(ctx: Context, config: Config): void {
               rate,
               volume,
               autoRead: config.reply.mode === 'auto',
+              ...(disabledSources.size === 0 ? {} : { disabledSources: [...disabledSources] }),
               ...(savedTtsVoice === undefined ? {} : { ttsVoice: savedTtsVoice }),
             }
             let persistedOk = true
@@ -603,6 +1006,7 @@ export function apply(ctx: Context, config: Config): void {
                 volume,
                 autoRead: config.reply.mode === 'auto',
                 english: speech.english,
+                sources: sourceList(),
               },
             }))
           } catch {
@@ -629,6 +1033,7 @@ export function apply(ctx: Context, config: Config): void {
       voiceMode: config.voiceMode,
       rate: config.rate,
       volume: config.volume,
+      sources: sourceList(),
       basePath: base,
     }))
   }

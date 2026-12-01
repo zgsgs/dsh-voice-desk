@@ -111,6 +111,14 @@ npm install /path/to/dsh-voice      # 或 npm install git+ssh://git@github.com/.
 node scripts/link-builtin-model.mjs
 ```
 
+## 0.10.0-desk.6
+
+- `dsh-voice` 改为显式朗读服务：`ctx.provide('dsh-voice', service)`，外部插件 `ctx.get('dsh-voice').register()` 后才可朗读，设置页按插件启停。
+- 主对话自动朗读只认 `/^session(?:-|$)/`；`dsh-course-desk-*`、`dsh-media-desk-*`、`mnemon-*` 的 `llm/stream` 原样透传，不再被自动朗读。
+- 设置页「外部插件朗读」卡片列出名称、id、版本和独立开关；关闭同时屏蔽 `autoSpeak` 与 `speak`，状态持久化在 `disabledSources`。
+- 播放时输入框旁出现「停止朗读」，调用 `cancelAll` 并通过 SSE `control` 广播取消。
+- HTTP 兜底新增 `POST /register` 与带 `source` 的 `/speak`、`/cancel`；契约见 `docs/VOICE-API.md`。
+
 ## 0.10.0-desk.5
 
 - 修复真实 DSH 朗读高亮完全失效：`[data-chat-turn]` 也挂在操作/费用 footer 上，正文在 footer 的前一个兄弟块。现在从重播按钮反查同 turn 的 `assistant-step` 正文块，不再搜索 footer。

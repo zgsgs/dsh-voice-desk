@@ -38,7 +38,7 @@ const res = {
 routes.find((r) => r.path === '/dsh-voice-api/stream').handler({ on() {} }, res)
 
 const llm = listeners.get('llm/stream')
-const opts = { provider: 't', model: 't', messages: [], sessionId: 'full-1' }
+const opts = { provider: 't', model: 't', messages: [], sessionId: 'session-full-1' }
 async function* stream() {
   yield { type: 'text-delta', index: 0, text: '**最重要**的一句话，详见 https://example.com/x。\n\n' }
   yield { type: 'text-delta', index: 0, text: '`npm test` 已经通过，共 84 个用例。' }

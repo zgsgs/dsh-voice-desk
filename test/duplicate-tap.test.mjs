@@ -71,7 +71,7 @@ const drain = async (it) => {
 }
 
 // 1. The outer hop speaks once, sentence by sentence.
-await drain(tap({ sessionId: 'sess-wrap' }, () => streamOf('第一句。第二句。')()))
+await drain(tap({ sessionId: 'session-wrap' }, () => streamOf('第一句。第二句。')()))
 assert(
   JSON.stringify(spoken) === JSON.stringify(['第一句。', '第二句。']),
   `outer hop speaks exactly once (${JSON.stringify(spoken)})`,
@@ -79,14 +79,14 @@ assert(
 
 // 2. The forwarded hop (modlens re-dispatch) passes through and stays silent.
 spoken.length = 0
-const forwarded = { sessionId: 'sess-wrap', via: 'modlens', provider: 'upstream' }
+const forwarded = { sessionId: 'session-wrap', via: 'modlens', provider: 'upstream' }
 await drain(tap(forwarded, () => streamOf('不该被朗读。'))())
 assert(spoken.length === 0, `forwarded hop is not spoken (${JSON.stringify(spoken)})`)
 
 // 3. A line that genuinely repeats still speaks both times.
 spoken.length = 0
-await drain(tap({ sessionId: 'sess-wrap' }, () => streamOf('再说一次。')()))
-await drain(tap({ sessionId: 'sess-wrap' }, () => streamOf('再说一次。')()))
+await drain(tap({ sessionId: 'session-wrap' }, () => streamOf('再说一次。')()))
+await drain(tap({ sessionId: 'session-wrap' }, () => streamOf('再说一次。')()))
 assert(
   spoken.filter((t) => t === '再说一次。').length === 2,
   `a genuine repeat speaks twice (${JSON.stringify(spoken)})`,
@@ -94,14 +94,14 @@ assert(
 
 // 4. Auxiliary model calls (purpose set) stay silent.
 spoken.length = 0
-await drain(tap({ sessionId: 'sess-wrap', purpose: 'session-title' }, () => streamOf('标题。'))())
+await drain(tap({ sessionId: 'session-wrap', purpose: 'session-title' }, () => streamOf('标题。'))())
 assert(spoken.length === 0, `purpose calls are not spoken (${JSON.stringify(spoken)})`)
 
 // 5. DSH twin dispatch: two options objects carrying the same last message id
 //    are one turn; only the first may speak, but both streams still pass.
 spoken.length = 0
 let secondConsumed = 0
-const twin = () => ({ sessionId: 'sess-twin', messages: [{ id: 'u-1', role: 'user' }, { id: 'a-1', role: 'assistant' }] })
+const twin = () => ({ sessionId: 'session-twin', messages: [{ id: 'u-1', role: 'user' }, { id: 'a-1', role: 'assistant' }] })
 await drain(tap(twin(), () => streamOf('同一轮。')()))
 await drain(tap(twin(), () => (async function* () {
   for await (const chunk of streamOf('同一轮。')()) { secondConsumed++; yield chunk }
@@ -111,7 +111,7 @@ assert(secondConsumed === 2, `twin stream still reaches the agent (${secondConsu
 
 // 6. A new user message id is a new turn even when the text repeats.
 spoken.length = 0
-await drain(tap({ sessionId: 'sess-twin', messages: [{ id: 'u-1', role: 'user' }, { id: 'a-1', role: 'assistant' }, { id: 'u-2', role: 'user' }] }, () => streamOf('同一轮。')()))
+await drain(tap({ sessionId: 'session-twin', messages: [{ id: 'u-1', role: 'user' }, { id: 'a-1', role: 'assistant' }, { id: 'u-2', role: 'user' }] }, () => streamOf('同一轮。')()))
 assert(spoken.includes('同一轮。'), `a fresh last message id speaks again (${JSON.stringify(spoken)})`)
 
 console.log(failures === 0 ? '\nALL DUPLICATE-TAP TESTS PASSED' : `\n${failures} TEST(S) FAILED`)

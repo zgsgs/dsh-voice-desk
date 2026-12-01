@@ -16,6 +16,12 @@ export interface HostSpeechSettings {
   volume: number
   autoRead: boolean
   /**
+   * External plugins the user has switched off in this plugin's settings.
+   * Unknown ids are kept so a plugin that is temporarily unloaded stays off
+   * when it registers again.
+   */
+  disabledSources?: string[]
+  /**
    * Optional custom-TTS voice override. Undefined means the profile's
    * `tts.voice` stays authoritative; an empty string means the user
    * explicitly cleared it and the Edge fallback voice should be used.
@@ -48,13 +54,28 @@ export function parseHostSpeechSettings(raw: string): HostSpeechSettings | null 
   const ttsVoice = typeof value.ttsVoice === 'string'
     ? value.ttsVoice.trim().slice(0, 120)
     : undefined
+  const disabledSources = normalizeDisabledSources(value.disabledSources)
   return {
     voice: value.voice,
     rate: value.rate,
     volume: value.volume,
     autoRead: value.autoRead,
+    ...(disabledSources.length === 0 ? {} : { disabledSources }),
     ...(ttsVoice === undefined ? {} : { ttsVoice }),
   }
+}
+
+function normalizeDisabledSources(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const id = item.trim()
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(id)) continue
+    seen.add(id)
+    if (seen.size >= 100) break
+  }
+  return [...seen]
 }
 
 export class VoiceSettingsStore {

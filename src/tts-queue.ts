@@ -347,6 +347,26 @@ export class TtsQueue {
     }
   }
 
+  /** Cancel every session: the global "stop reading" action. */
+  cancelAll(): void {
+    for (const q of this.queues.values()) {
+      q.epoch++
+      q.pending.length = 0
+      this.clearRetry(q)
+    }
+  }
+
+  /** Snapshot for the service status call. */
+  stats(): { pending: number; activeSessions: number } {
+    let pending = 0
+    let activeSessions = 0
+    for (const q of this.queues.values()) {
+      pending += q.pending.length
+      if (q.busy || q.pending.length > 0) activeSessions++
+    }
+    return { pending, activeSessions }
+  }
+
   /** Stop the backoff timer (if any) and let a fresh enqueue pump at once. */
   private clearRetry(q: SessionQueue): void {
     if (q.retry !== null) {

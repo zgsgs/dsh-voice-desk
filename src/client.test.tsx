@@ -165,6 +165,29 @@ describe('MicButton', () => {
     expect(skipPlayback).toHaveBeenCalledOnce()
   })
 
+  it('shows an explicit stop-reading button while audio plays', async () => {
+    const skipPlayback = vi.fn()
+    let feed: ((s: { connected: boolean; playing: boolean; caption: string | null }) => void) | null = null
+    render(
+      <MicButton
+        skipPlayback={skipPlayback}
+        cancelTurn={vi.fn()}
+        subscribeAudio={(fn) => {
+          feed = fn
+          return () => {}
+        }}
+      />,
+    )
+    await waitFor(() => expect(engineHandles.current).not.toBeNull())
+    expect(document.querySelector('[data-dshv="stop-speech"]')).toBeNull()
+    act(() => feed?.({ connected: true, playing: true, caption: '正在朗读' }))
+    const stop = document.querySelector('[data-dshv="stop-speech"]') as HTMLElement
+    expect(stop).toBeTruthy()
+    fireEvent.click(stop)
+    expect(skipPlayback).toHaveBeenCalledOnce()
+    expect(engineHandles.current!.start).not.toHaveBeenCalled()
+  })
+
   it('appends transcripts to the composer draft', async () => {
     const setDraft = vi.fn()
     render(
@@ -985,5 +1008,30 @@ describe('VoiceSettings', () => {
     fireEvent.change(screen.getByLabelText('朗读高亮透明度'), { target: { value: '35' } })
     expect(highlightSettings().opacity).toBe(35)
     expect(screen.getByText('35%')).toBeTruthy()
+  })
+
+  it('lists registered plugins and toggles one source', async () => {
+    const withSources = {
+      ...hostConfig,
+      sources: [{ id: 'dsh-course-desk', name: '课程台', version: '1.0.0', enabled: true }],
+    }
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/settings') && init?.method === 'POST') {
+        return { ok: true, status: 200, json: async () => ({ ok: true }) }
+      }
+      return { ok: true, status: 200, json: async () => withSources }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<VoiceSettings />)
+    await waitFor(() => expect(screen.getByText('课程台')).toBeTruthy())
+    expect(screen.getByText('dsh-course-desk · v1.0.0')).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: '关闭课程台朗读' }))
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith('/dsh-voice-api/settings', expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ sources: { 'dsh-course-desk': false } }),
+      }))
+    })
+    await waitFor(() => expect(screen.getByRole('switch', { name: '开启课程台朗读' }).getAttribute('aria-checked')).toBe('false'))
   })
 })

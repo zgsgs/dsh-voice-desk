@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+## [0.10.0-desk.6] — 2026-12-01
+
+### Added
+- **外部插件朗读服务**：`ctx.provide('dsh-voice', service)`，插件通过 `ctx.get('dsh-voice').register({id, name, version})` 取得 handle，再调用 `autoSpeak / speak / cancel / status / dispose`。注册后才出现在设置页。
+- 设置页「外部插件朗读」卡片：列出已注册插件的名称、id、版本，并按插件启停；开关关闭后该插件的自动朗读和主动朗读都被跳过，主对话不受影响。
+- 播放时输入框旁增加「停止朗读」按钮，调用 `engine.cancelAll()` 并通过 SSE `control` 广播全局取消。
+- HTTP 兜底：`POST /dsh-voice-api/register`、`/speak` 支持 `source`、`/cancel` 支持 `{all, source, id, sessionId}`；`/config` 与 `/settings` 响应带 `sources`。
+- `docs/VOICE-API.md` 记录同进程与跨进程接入契约。
+
+### Changed
+- **主对话自动朗读收窄**：只有 `/^session(?:-|$)/` 的 session 会被自动朗读；`dsh-course-desk-*`、`dsh-media-desk-*`、`mnemon-*` 等插件模型流原样透传，不再因为经过 `llm/stream` 就被读。
+- `settings.json` 新增可选 `disabledSources: string[]`；未注册的 id 也保留关闭状态，插件卸载后重新注册仍然生效。
+- 单插件开关从文字按钮改为明确的物理开关（track + knob），避免 DSH 深色主题下「开启」看起来像普通文本。
+
+### Tests
+- 新增 `test/external-sources.test.mjs`：服务提供、注册出现在 `/config`、Markdown 清洗并按句入队、重复请求去重、单插件关闭时 auto/manual 都返回 `disabled`、全局 autoRead 只影响 `autoSpeak`、`llm/stream` 只读主对话、HTTP register + speak。
+- `client.test.tsx` 覆盖设置页来源列表、开关 POST `sources`、停止朗读按钮。
+- 真实 DSH 桌面端验证：临时探针插件通过 `ctx.get('dsh-voice')` 注册成功，设置页出现「联调探针」，开关可关闭并写入 `disabledSources`，再次开启后移除；实机截图确认开关、文案与卡片布局。
+
 ## [0.10.0-desk.5] — 2026-11-30
 
 ### Fixed

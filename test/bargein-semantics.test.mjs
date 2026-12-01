@@ -62,7 +62,7 @@ async function* abortedStream() {
   yield { type: 'text-delta', index: 0, text: '完整的一句话。被打断的半' }
   yield { type: 'finish', reason: { kind: 'aborted', failure: { code: 'ABORTED', message: 'x' } } }
 }
-const opts = { provider: 'test', model: 'test', messages: [], sessionId: 'sess-abort' }
+const opts = { provider: 'test', model: 'test', messages: [], sessionId: 'session-abort' }
 for await (const _ of llmStream(opts, abortedStream)) {
   // consume
 }
@@ -83,7 +83,7 @@ const cancelRoute = routes.find((r) => r.path === '/dsh-voice-api/cancel')
   let body = ''
   const cReq = {
     on(_ev, fn) {
-      if (_ev === 'data') fn(Buffer.from(JSON.stringify({ sessionId: 'sess-abort' })))
+      if (_ev === 'data') fn(Buffer.from(JSON.stringify({ sessionId: 'session-abort' })))
       if (_ev === 'end') fn()
     },
   }
@@ -93,8 +93,8 @@ async function* postCancelStream() {
   yield { type: 'text-delta', index: 0, text: '取消后仍然完整说出来的句子。' }
   yield { type: 'finish', reason: { kind: 'stop' } }
 }
-const opts2 = { provider: 'test', model: 'test', messages: [], sessionId: 'sess-cancel' }
-// subscribe a second SSE client for sess-cancel frames
+const opts2 = { provider: 'test', model: 'test', messages: [], sessionId: 'session-cancel' }
+// subscribe a second SSE client for session-cancel frames
 const frames2 = []
 const res2 = {
   writeHead() {},
@@ -112,19 +112,19 @@ sseRoute.handler(req, res2)
 for await (const _ of llmStream(opts2, postCancelStream)) {
   // consume
 }
-// cancel sess-cancel WHILE its synthesis may be in flight
+// cancel session-cancel WHILE its synthesis may be in flight
 {
   let body = ''
   const cReq = {
     on(_ev, fn) {
-      if (_ev === 'data') fn(Buffer.from(JSON.stringify({ sessionId: 'sess-cancel' })))
+      if (_ev === 'data') fn(Buffer.from(JSON.stringify({ sessionId: 'session-cancel' })))
       if (_ev === 'end') fn()
     },
   }
   cancelRoute.handler(cReq, { statusCode: 200, setHeader() {}, end() {} })
 }
 await new Promise((r) => setTimeout(r, 4000))
-console.log(`  frames for sess-cancel after cancel: ${frames2.length}`)
+console.log(`  frames for session-cancel after cancel: ${frames2.length}`)
 if (frames2.length !== 0) throw new Error('canceled session still broadcast frames')
 
 console.log('\nALL BARGE-IN SEMANTICS TESTS PASSED')

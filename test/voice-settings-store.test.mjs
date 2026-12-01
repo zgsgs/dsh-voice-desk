@@ -41,6 +41,12 @@ assert.deepEqual(store.load(), { ...settings, ttsVoice: '' })
 store.save(settings)
 assert.equal(JSON.parse(readFileSync(file, 'utf8')).ttsVoice, undefined)
 
+// Per-plugin switches are optional and invalid ids must not poison the file.
+store.save({ ...settings, disabledSources: ['dsh-course-desk', 'bad id', 'dsh-course-desk'] })
+assert.deepEqual(store.load()?.disabledSources, ['dsh-course-desk'])
+store.save(settings)
+assert.equal(JSON.parse(readFileSync(file, 'utf8')).disabledSources, undefined)
+
 // Corrupt JSON and an old version must not throw or resurrect stale values.
 writeFileSync(file, '{not json')
 assert.equal(store.load(), null)
